@@ -95,6 +95,7 @@
       // the shooter steps back every stage: longer flight, tighter timing
       px: Math.max(iw * 0.17, 34 * S + 10) + Math.min((state.stage - 1) * 4 * S, iw * 0.12),
       hoopX: hoopBaseX + state.hoopOff.dx,
+      hoopBaseX,                       // static basket line: the court never follows the swing
       rimY: rimYBase() + state.hoopOff.dy,
       rimR,
       ballR: clamp(m * 0.033, 6, 14),
@@ -616,7 +617,7 @@
     const band = Math.max(12, ih - top);   // visible floor height
     const dep = (d) => top + band * d;     // 0 = horizon, 1 = front edge
     const vpx = iw * 0.5;                  // vanishing point of the depth lines
-    const hx = g.hoopX;                    // basket line
+    const hx = g.hoopBaseX;                // static basket line: markings never swing
 
     // --- parquet
     const grad = ctx.createLinearGradient(0, top, 0, ih);
@@ -705,7 +706,15 @@
     const boardW = g.boardW;
     const boardH = 62 * S;
     const boardTop = g.rimY - 52 * S;
-    px(boardX + boardW / 2 - 2 * S, boardTop + boardH, 4 * S, g.groundY - (boardTop + boardH), "#3a3a4d");
+    // static pole with a cantilever arm: the rig swings, the pole never stretches
+    const rimBase = rimYBase();
+    const poleX = Math.min(iw - 5.5 * S, g.hoopBaseX + g.boardW + 9 * S);
+    const poleTop = rimBase - 78 * S;
+    px(poleX, poleTop, Math.max(2, 3.4 * S), g.groundY - poleTop, "#3f3f55");
+    px(poleX - 4 * S, g.groundY - 4 * S, Math.max(5, 9 * S), 4 * S, "#2b2b3a");
+    const armY = boardTop + boardH * 0.44;
+    const armFrom = Math.min(boardX + boardW, poleX);
+    px(armFrom, armY, Math.max(2, poleX - boardX - boardW + 2 * S), Math.max(2, 3 * S), "#50506a");
     px(boardX, boardTop, boardW, boardH, "#e8e8f0");
     ctx.strokeStyle = "#c9c9d2";
     ctx.lineWidth = 2;

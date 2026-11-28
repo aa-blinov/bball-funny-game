@@ -4,16 +4,11 @@
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
   const wrap = document.getElementById("screenWrap");
-  const hudScore = document.getElementById("hudScore");
-  const hudTime = document.getElementById("hudTime");
-  const hudBest = document.getElementById("hudBest");
-  const overlay = document.getElementById("overlay");
-  const overlayText = document.getElementById("overlayText");
-  const startBtn = document.getElementById("startBtn");
   const muteBtn = document.getElementById("muteBtn");
+  const musicBtn = document.getElementById("musicBtn");
   const restartBtn = document.getElementById("restartBtn");
 
-  /* ---------- пиксельный рендер: низкое внутреннее разрешение, апскейл CSS ---------- */
+  /* ---------- пиксельный рендер ---------- */
   let iw = 320, ih = 240, P = 4, S = 1;
   let stars = [];
   function resize() {
@@ -43,7 +38,6 @@
   window.addEventListener("orientationchange", () => setTimeout(resize, 80));
   resize();
 
-  // перевод экранных координат (CSS px) во внутренние пиксели канваса
   function toGame(e) {
     const r = canvas.getBoundingClientRect();
     return {
@@ -52,23 +46,33 @@
     };
   }
 
-  /* ---------- константы/геометрия (во внутренних пикселях) ---------- */
+  /* ---------- константы ---------- */
   const G = 1500;
-  const GAME_TIME = 60;
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
+  const MUSIC_KEY = "bball-funny-music";
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const pad = (n, l = 6) => String(n).padStart(l, "0");
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  const STAGE_NAMES = [
+    "ДВОР ПЕРЕД ДОМОМ", "ШКОЛЬНЫЙ ЗАЛ", "ПЛОЩАДКА В ПАРКЕ",
+    "ДЕРЕВЯННЫЙ РИМ", "НОЧНОЙ ГОРОД", "КРЫША ДОМА",
+    "СТАРТОВАЯ АРЕНА", "ФИНАЛ КУБКА",
+  ];
+
+  function needFor(stage) { return 2 + Math.floor(stage / 2); }
 
   function geom() {
     const m = Math.min(iw, ih);
     const rimR = clamp(m * 0.062, 11, 30);
     const boardW = Math.max(12, 26 * S);
-    const hoopX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
+    const hoopBaseX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
       groundY: ih * 0.87,
       px: Math.max(iw * 0.17, 34 * S + 10),
-      hoopX,
-      rimY: ih * 0.27,
+      hoopX: hoopBaseX + state.hoopOff.dx,
+      rimY: ih * 0.27 + state.hoopOff.dy,
       rimR,
       ballR: clamp(m * 0.033, 6, 14),
       boardW,
@@ -77,20 +81,24 @@
 
   /* ---------- состояние ---------- */
   const state = {
-    mode: "ready", // ready | playing | over
+    scene: "title", // title | intro | play | clear | over | continue
+    sceneT: 0, t: 0,
     score: 0,
-    best: parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0,
-    timeLeft: GAME_TIME,
+    hi: parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0,
+    stage: 1, lives: 3, baskets: 0,
+    combo: 0, onFire: false, newHi: false, lastBonus: 0,
     ball: null,
     aim: { ang: -1.0, down: false, power: 0 },
-    popups: [],
-    parts: [],
-    netT: 0,
-    shake: 0,
+    popups: [], parts: [], netT: 0, shake: 0,
+    clearT: -1, contShown: 9, lastTick: -1,
+    hoopPhase: 0, hoopOff: { dx: 0, dy: 0 },
     muted: localStorage.getItem(MUTE_KEY) === "1",
+    musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
   };
-  hudBest.textContent = state.best;
   muteBtn.textContent = state.muted ? "🔇" : "🔊";
+  muteBtn.classList.toggle("off", state.muted);
+  musicBtn.textContent = state.musicOn ? "♪" : "♪̶";
+  musicBtn.classList.toggle("off", !state.musicOn);
 
   function hand() {
     const g = geom();
@@ -110,7 +118,7 @@
     return Math.sqrt((G * dx * dx) / denom);
   }
 
-  /* ---------- 8-битный звук ---------- */
+  /* ---------- звук: sfx + чиптюн ---------- */
   let AC = null;
   function ensureAudio() {
     if (!AC) {
@@ -132,78 +140,151 @@
     o.start(t0);
     o.stop(t0 + dur + 0.02);
   }
+  function blip(freq, when, dur, type, vol) { // для музыки: абсолютное время
+    if (!AC) return;
+    const o = AC.createOscillator();
+    const gn = AC.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, when);
+    gn.gain.setValueAtTime(vol, when);
+    gn.gain.exponentialRampToValueAtTime(0.001, when + dur);
+    o.connect(gn).connect(AC.destination);
+    o.start(when);
+    o.stop(when + dur + 0.02);
+  }
   const sfx = {
-    coin: () => { tone(988, 0.07, "square", 0.12); tone(1319, 0.22, "square", 0.12, 0.07); },
-    shoot: () => tone(520, 0.13, "square", 0.1, 0, 140),
-    bounce: () => tone(150 + Math.random() * 40, 0.05, "square", 0.05),
-    rim: () => tone(620, 0.05, "square", 0.07, 0, 480),
-    scoreRim: () => { tone(523, 0.08, "square", 0.11); tone(659, 0.12, "square", 0.11, 0.08); },
-    scoreSwish: () => { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.09, "square", 0.11, i * 0.06)); },
-    buzzer: () => { tone(98, 0.8, "square", 0.16); tone(92, 0.8, "square", 0.12, 0.02); },
+    coin: () => { tone(988, 0.07, "square", 0.1); tone(1319, 0.22, "square", 0.1, 0.07); },
+    shoot: () => tone(520, 0.13, "square", 0.09, 0, 140),
+    bounce: () => tone(150 + Math.random() * 40, 0.05, "square", 0.045),
+    rim: () => tone(620, 0.05, "square", 0.06, 0, 480),
+    scoreRim: () => { tone(523, 0.08, "square", 0.1); tone(659, 0.12, "square", 0.1, 0.08); },
+    scoreSwish: () => { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.09, "square", 0.1, i * 0.06)); },
+    fire: () => { [440, 554, 659, 880, 1109].forEach((f, i) => tone(f, 0.08, "square", 0.11, i * 0.05)); },
+    clear: () => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.11, "square", 0.11, i * 0.1)); },
+    over: () => { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.22, "triangle", 0.13, i * 0.18)); },
+    tick: () => tone(880, 0.05, "square", 0.09),
   };
 
+  // чиптюн-луп: 32 шага, лид (square) + бас (triangle)
+  const N = { A2: 110, B2: 123.47, D3: 146.83, E3: 164.81, G3: 196, A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, G4: 392, A4: 440, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99 };
+  const LEAD = [
+    N.A4, 0, N.C5, 0, N.E5, 0, N.C5, 0,
+    N.D5, 0, N.E5, 0, N.C5, 0, N.A4, 0,
+    N.G4, 0, N.A4, 0, N.C5, 0, N.E5, 0,
+    N.D5, 0, N.C5, 0, N.B4, 0, N.A4, 0,
+  ];
+  const BASS = [
+    N.A2, 0, 0, 0, N.E3, 0, 0, 0,
+    N.A2, 0, 0, 0, N.E3, 0, 0, 0,
+    N.D3, 0, 0, 0, N.A2, 0, 0, 0,
+    N.E3, 0, 0, 0, N.E3, 0, N.E3, 0,
+  ];
+  const STEP = 0.15;
+  let nextNote = 0, stepIdx = 0;
+  function scheduleMusic() {
+    if (!AC) return;
+    if (state.muted || !state.musicOn) { nextNote = AC.currentTime + 0.12; return; }
+    if (nextNote < AC.currentTime) nextNote = AC.currentTime;
+    while (nextNote < AC.currentTime + 0.3) {
+      const l = LEAD[stepIdx % 32], b = BASS[stepIdx % 32];
+      if (l) blip(l, nextNote, STEP * 0.85, "square", 0.03);
+      if (b) blip(b, nextNote, STEP * 0.95, "triangle", 0.05);
+      nextNote += STEP;
+      stepIdx++;
+    }
+  }
+
   /* ---------- попапы и частицы ---------- */
-  const SCORE_SWISH = ["SWISH!", "ЧИСТО!", "НЕВЕРОЯТНО!", "ДА!"];
-  const SCORE_RIM = ["+1", "ЕСТЬ!", "В ТОЧКУ!", "КРАСАВЧИК!"];
+  const SCORE_SWISH = ["SWISH!", "ЧИСТО!", "КРАСОТА!"];
+  const SCORE_RIM = ["+1", "ЕСТЬ!", "В ТОЧКУ!"];
   const MISS = ["МИМО...", "КУДА?", "ЕЩЁ РАЗОК!", "НЕ ТУДА!"];
   const rnd = (arr) => arr[(Math.random() * arr.length) | 0];
-  function popup(txt, color) {
-    const g = geom();
-    state.popups.push({ txt, x: g.hoopX, y: g.rimY - 52 * S, t: 0, life: 1.15, color: color || "#fff" });
+  function popup(txt, x, y, color) {
+    state.popups.push({ txt, x, y, t: 0, life: 1.15, color: color || "#fff" });
   }
   function burst(x, y, color, n, spd) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = (0.3 + Math.random() * 0.7) * spd;
       state.parts.push({
-        x, y,
-        vx: Math.cos(a) * v,
-        vy: Math.sin(a) * v - spd * 0.4,
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - spd * 0.4,
         t: 0, life: 0.5 + Math.random() * 0.5,
         color, s: Math.random() < 0.5 ? 2 : 1,
       });
     }
   }
 
-  /* ---------- логика ---------- */
-  function startGame() {
-    ensureAudio();
-    sfx.coin();
-    state.mode = "playing";
+  /* ---------- смена сцен ---------- */
+  function startRun() {
     state.score = 0;
-    state.timeLeft = GAME_TIME;
+    state.stage = 1;
+    state.lives = 3;
+    state.baskets = 0;
+    state.combo = 0;
+    state.onFire = false;
+    state.newHi = false;
     state.ball = null;
     state.popups = [];
     state.parts = [];
+    state.clearT = -1;
     state.aim.down = false;
     state.aim.power = 0;
-    overlay.classList.add("hidden");
-    updateHud();
+    state.scene = "intro";
+    state.sceneT = 0;
+    sfx.coin();
   }
-
-  function endGame() {
-    state.mode = "over";
-    sfx.buzzer();
-    if (state.score > state.best) {
-      state.best = state.score;
-      localStorage.setItem(BEST_KEY, String(state.best));
+  function stageIntro() {
+    state.scene = "intro";
+    state.sceneT = 0;
+    state.baskets = 0;
+    state.ball = null;
+    state.aim.down = false;
+    state.aim.power = 0;
+  }
+  function stageClear() {
+    state.lastBonus = 500 + state.lives * 100;
+    state.score += state.lastBonus;
+    state.scene = "clear";
+    state.sceneT = 0;
+    state.ball = null;
+    state.aim.down = false;
+  }
+  function nextStage() {
+    state.stage++;
+    state.baskets = 0;
+    state.clearT = -1;
+    stageIntro();
+  }
+  function gameOver() {
+    state.scene = "over";
+    state.sceneT = 0;
+    state.contShown = 9;
+    state.lastTick = -1;
+    state.ball = null;
+    state.aim.down = false;
+    if (state.score > state.hi) {
+      state.hi = state.score;
+      state.newHi = true;
+      localStorage.setItem(BEST_KEY, String(state.hi));
     }
-    hudBest.textContent = state.best;
-    overlayText.innerHTML =
-      `ТВОЙ СЧЁТ: <span style="color:#ffd166">${state.score}</span> · РЕКОРД: <span style="color:#7bf1a8">${state.best}</span><br/><br/>` +
-      (state.score >= 15 ? "ЛЕГЕНДА ПЛОЩАДКИ!" :
-       state.score >= 8 ? "ОЧЕНЬ ДОСТОЙНО!" :
-       state.score >= 3 ? "НЕПЛОХО!" : "РАЗМИНКА УДАЛАСЬ!");
-    startBtn.textContent = "▶ ЕЩЁ РАЗ";
-    overlay.classList.remove("hidden");
+    sfx.over();
+  }
+  function continueRun() {
+    state.lives = 3;
+    state.newHi = false;
+    state.ball = null;
+    state.scene = "intro";
+    state.sceneT = 0;
+    sfx.coin();
+  }
+  function toTitle() {
+    state.scene = "title";
+    state.sceneT = 0;
+    state.ball = null;
+    state.aim.down = false;
   }
 
-  function updateHud() {
-    hudScore.textContent = state.score;
-    hudTime.textContent = Math.ceil(state.timeLeft);
-    hudTime.classList.toggle("low", state.timeLeft <= 10 && state.mode === "playing");
-  }
-
+  /* ---------- бросок/физика ---------- */
   function shoot() {
     const g = geom();
     const h = hand();
@@ -220,6 +301,50 @@
     sfx.shoot();
   }
 
+  function onScore(swish) {
+    state.baskets++;
+    state.netT = 1;
+    state.shake = 0.3;
+    const g = geom();
+    if (swish) {
+      state.combo++;
+      if (state.combo >= 3 && !state.onFire) {
+        state.onFire = true;
+        sfx.fire();
+        popup("ON FIRE!!", g.px, g.groundY - 150 * S, "#ff5147");
+        burst(g.px, g.groundY - 80 * S, "#ffd166", 22, 170 * S);
+      }
+    } else {
+      state.combo = 0;
+    }
+    const base = swish ? 300 : 100;
+    const pts = state.onFire ? base * 2 : base;
+    state.score += pts;
+    popup((state.onFire ? pts : swish ? "300!" : "+100"), g.hoopX, g.rimY - 52 * S, swish ? "#ffd166" : "#7bf1a8");
+    popup(swish ? rnd(SCORE_SWISH) : rnd(SCORE_RIM), g.hoopX, g.rimY - 52 * S - 22 * S, "#fff");
+    burst(g.hoopX, g.rimY, swish ? "#ffd166" : "#7bf1a8", swish ? 30 : 16, 190 * S);
+    if (swish) burst(g.hoopX, g.rimY, "#7bf1ff", 14, 150 * S);
+    swish ? sfx.scoreSwish() : sfx.scoreRim();
+    if (state.baskets >= needFor(state.stage)) {
+      state.clearT = 0.9;
+      sfx.clear();
+    }
+  }
+
+  function onMiss() {
+    if (state.clearT >= 0) return; // стадия уже пройдена
+    state.combo = 0;
+    state.onFire = false;
+    state.lives--;
+    const g = geom();
+    popup(rnd(MISS), g.hoopX, g.rimY - 52 * S, "#8a8a99");
+    if (state.lives <= 0) {
+      gameOver();
+    } else {
+      tone(200, 0.2, "triangle", 0.1, 0, 90);
+    }
+  }
+
   function stepBall(b, dt) {
     const g = geom();
     const prevY = b.y;
@@ -228,6 +353,15 @@
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.rot += (b.vx * dt) / b.r;
+
+    if (state.onFire && Math.random() < 0.6) {
+      state.parts.push({
+        x: b.x + (Math.random() * 8 - 4), y: b.y + (Math.random() * 8 - 4),
+        vx: -b.vx * 0.05, vy: -40 * S - Math.random() * 30 * S,
+        t: 0, life: 0.3 + Math.random() * 0.2,
+        color: Math.random() < 0.5 ? "#ffd166" : "#ff5147", s: 1,
+      });
+    }
 
     if (b.y + b.r > g.groundY) {
       b.y = g.groundY - b.r;
@@ -240,7 +374,6 @@
     if (b.x + b.r > iw) { b.x = iw - b.r; b.vx = -Math.abs(b.vx) * 0.6; }
     if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy) * 0.6; }
 
-    // щит
     const boardX = g.hoopX + g.rimR + 2;
     const boardW = g.boardW;
     const boardTop = g.rimY - 52 * S;
@@ -251,7 +384,6 @@
       sfx.bounce();
     }
 
-    // обод
     for (const sx of [-1, 1]) {
       const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = Math.max(2, 3.5 * S);
       const dx = b.x - cx, dy = b.y - cy;
@@ -270,32 +402,23 @@
       }
     }
 
-    // попадание
     if (!b.scored && prevY < g.rimY && b.y >= g.rimY && Math.abs(b.x - g.hoopX) < g.rimR - 4 && b.vy > 0) {
       b.scored = true;
-      state.netT = 1;
-      state.shake = 0.3;
-      const swish = !b.rimTouched;
-      state.score += swish ? 2 : 1;
-      popup(swish ? rnd(SCORE_SWISH) : rnd(SCORE_RIM), swish ? "#ffd166" : "#7bf1a8");
-      burst(g.hoopX, g.rimY, swish ? "#ffd166" : "#7bf1a8", swish ? 30 : 16, 190 * S);
-      if (swish) burst(g.hoopX, g.rimY, "#7bf1ff", 14, 150 * S);
-      swish ? sfx.scoreSwish() : sfx.scoreRim();
-      updateHud();
+      onScore(!b.rimTouched);
     }
 
     const onFloor = Math.abs(b.y + b.r - g.groundY) < 1 && b.vy === 0;
     if (onFloor && Math.hypot(b.vx, b.vy) < 40) {
       b.restT += dt;
       if (b.restT > 0.45) {
-        if (!b.scored) popup(rnd(MISS), "#8a8a99");
+        if (!b.scored) onMiss();
         state.ball = null;
       }
     } else {
       b.restT = 0;
     }
     if (b.age > 6) {
-      if (!b.scored && b.age > 5.5) popup(rnd(MISS), "#8a8a99");
+      if (!b.scored) onMiss();
       state.ball = null;
     }
   }
@@ -305,27 +428,27 @@
   function updateAim(e) {
     const p = toGame(e);
     const h = hand();
-    let ang = Math.atan2(p.y - h.y, p.x - h.x);
-    ang = clamp(ang, -85 * DEG, -25 * DEG);
-    state.aim.ang = ang;
+    state.aim.ang = clamp(Math.atan2(p.y - h.y, p.x - h.x), -85 * DEG, -25 * DEG);
   }
-
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
-    if (state.mode !== "playing") return;
+    if (state.scene === "title") { startRun(); return; }
+    if (state.scene === "continue") { continueRun(); return; }
+    if (state.scene === "over") return;
+    if (state.scene !== "play") return;
     e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     updateAim(e);
-    if (!state.ball) {
+    if (!state.ball && state.clearT < 0) {
       state.aim.down = true;
       state.aim.power = 0;
     }
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (state.mode === "playing") updateAim(e);
+    if (state.scene === "play") updateAim(e);
   });
   function release(e) {
-    if (state.mode === "playing" && state.aim.down && !state.ball) {
+    if (state.scene === "play" && state.aim.down && !state.ball) {
       updateAim(e);
       shoot();
     }
@@ -335,33 +458,64 @@
   window.addEventListener("pointercancel", () => { state.aim.down = false; });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  startBtn.addEventListener("click", startGame);
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay && state.mode !== "playing") startGame();
-  });
-  restartBtn.addEventListener("click", startGame);
+  restartBtn.addEventListener("click", () => { ensureAudio(); toTitle(); });
   muteBtn.addEventListener("click", () => {
+    ensureAudio();
     state.muted = !state.muted;
     localStorage.setItem(MUTE_KEY, state.muted ? "1" : "0");
     muteBtn.textContent = state.muted ? "🔇" : "🔊";
+    muteBtn.classList.toggle("off", state.muted);
+  });
+  musicBtn.addEventListener("click", () => {
+    ensureAudio();
+    state.musicOn = !state.musicOn;
+    localStorage.setItem(MUSIC_KEY, state.musicOn ? "1" : "0");
+    musicBtn.textContent = state.musicOn ? "♪" : "♪̶";
+    musicBtn.classList.toggle("off", !state.musicOn);
   });
 
-  /* ---------- отрисовка (во внутренних пикселях канваса) ---------- */
+  /* ---------- отрисовка ---------- */
   function px(x, y, w, h, c) {
     ctx.fillStyle = c;
     ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h));
   }
-  function font(pxSize) {
-    ctx.font = `${Math.max(5, Math.round(pxSize))}px "Press Start 2P", monospace`;
+  function text(str, x, y, size, color, opts = {}) {
+    const { align = "center", shadow = "#000" } = opts;
+    ctx.font = `${Math.max(5, Math.round(size))}px "Press Start 2P", monospace`;
+    ctx.textAlign = align;
+    ctx.textBaseline = "alphabetic";
+    const off = Math.max(1, Math.round(size / 8));
+    if (shadow) { ctx.fillStyle = shadow; ctx.fillText(str, x + off, y + off); }
+    ctx.fillStyle = color;
+    ctx.fillText(str, x, y);
   }
 
-  function drawBackground(g) {
+  function drawBg() {
     const grad = ctx.createLinearGradient(0, 0, 0, ih);
     grad.addColorStop(0, "#181230");
     grad.addColorStop(0.55, "#0d0a12");
     grad.addColorStop(1, "#0a0708");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, iw, ih);
+    for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
+  }
+
+  function drawCourt(g) {
+    px(0, g.groundY, iw, 3, "rgba(255,255,255,0.14)");
+    for (let x = 0; x < iw; x += 4) px(x, g.groundY + 4, 2, 1, "rgba(255,255,255,0.06)");
+    const m = Math.min(iw, ih);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, m * 0.16, Math.PI, 0); ctx.stroke();
+    ctx.strokeStyle = "rgba(216,31,26,0.45)";
+    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, m * 0.26, Math.PI, 0); ctx.stroke();
+    const kw = 24 * S;
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.beginPath();
+    ctx.moveTo(g.hoopX - kw, g.groundY); ctx.lineTo(g.hoopX - kw, g.rimY + 34 * S);
+    ctx.moveTo(g.hoopX + kw, g.groundY); ctx.lineTo(g.hoopX + kw, g.rimY + 34 * S);
+    ctx.arc(g.hoopX, g.rimY + 34 * S, kw, Math.PI, 0);
+    ctx.stroke();
     // прожектор за кольцом
     for (let i = 0; i < 4; i++) {
       const t = i / 4;
@@ -370,47 +524,24 @@
       ctx.arc(g.hoopX, g.rimY - 20 * S, (0.30 - t * 0.07) * Math.min(iw, ih), 0, Math.PI * 2);
       ctx.fill();
     }
-    for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
-
-    // пол: линия + дизеринг
-    px(0, g.groundY, iw, 3, "rgba(255,255,255,0.14)");
-    for (let x = 0; x < iw; x += 4) px(x, g.groundY + 4, 2, 1, "rgba(255,255,255,0.06)");
-    // разметка площадки
-    const m = Math.min(iw, ih);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, m * 0.16, Math.PI, 0); ctx.stroke(); // центральный круг
-    ctx.strokeStyle = "rgba(216,31,26,0.45)";
-    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, m * 0.26, Math.PI, 0); ctx.stroke(); // трёхочковая дуга
-    const kw = 24 * S; // "краска" под кольцом
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.beginPath();
-    ctx.moveTo(g.hoopX - kw, g.groundY); ctx.lineTo(g.hoopX - kw, g.rimY + 34 * S);
-    ctx.moveTo(g.hoopX + kw, g.groundY); ctx.lineTo(g.hoopX + kw, g.rimY + 34 * S);
-    ctx.arc(g.hoopX, g.rimY + 34 * S, kw, Math.PI, 0);
-    ctx.stroke();
   }
 
   function drawHoop(g) {
-    // стойка
     const boardX = g.hoopX + g.rimR + 2;
     const boardW = g.boardW;
     const boardH = 62 * S;
     const boardTop = g.rimY - 52 * S;
     px(boardX + boardW / 2 - 2 * S, boardTop + boardH, 4 * S, g.groundY - (boardTop + boardH), "#3a3a4d");
-    // щит
     px(boardX, boardTop, boardW, boardH, "#e8e8f0");
     ctx.strokeStyle = "#c9c9d2";
     ctx.lineWidth = 2;
     ctx.strokeRect(boardX, boardTop, boardW, boardH);
     ctx.strokeStyle = "#d81f1a";
     ctx.strokeRect(boardX + 2, boardTop + 2, boardW - 4, boardH - 4);
-    // квадрат-мишень на щите
     const ts = Math.min(16 * S, boardW - 6);
     ctx.lineWidth = 2;
     ctx.strokeRect(boardX + boardW / 2 - ts / 2, g.rimY - ts - 4 * S, ts, ts);
 
-    // сетка
     const sag = state.netT * 12 * S;
     ctx.strokeStyle = "rgba(255,255,255,0.5)";
     ctx.lineWidth = 1;
@@ -434,7 +565,6 @@
       ctx.stroke();
     }
 
-    // обод
     ctx.strokeStyle = "#ff6b3d";
     ctx.lineWidth = Math.max(2, 4 * S);
     ctx.beginPath();
@@ -447,7 +577,6 @@
   function drawPlayer(g) {
     const x = g.px, y = g.groundY;
     const skin = "#e8b98a";
-    // ноги
     ctx.strokeStyle = "#1d2b53";
     ctx.lineWidth = Math.max(3, 9 * S);
     ctx.lineCap = "round";
@@ -455,26 +584,19 @@
     ctx.moveTo(x - 6 * S, y - 34 * S); ctx.lineTo(x - 9 * S, y - 2 * S);
     ctx.moveTo(x + 6 * S, y - 34 * S); ctx.lineTo(x + 10 * S, y - 2 * S);
     ctx.stroke();
-    // кроссовки
     px(x - 18 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
     px(x + 5 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
-    // красная майка №23
     const jw = 40 * S, jh = 46 * S, jx = x - jw / 2, jy = y - 78 * S;
     px(jx, jy, jw, jh, "#d81f1a");
     ctx.strokeStyle = "#f5f5f5";
     ctx.lineWidth = 2;
     ctx.strokeRect(jx, jy, jw, jh);
-    px(jx, jy + jh - 4 * S, jw, 2 * S, "#f5f5f5"); // полоса по низу
+    px(jx, jy + jh - 4 * S, jw, 2 * S, "#f5f5f5");
     ctx.fillStyle = "#fff";
-    font(9 * S);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("23", x, y - 55 * S);
-    // голова + повязка
+    text("23", x, y - 51 * S, 9 * S, "#fff", { shadow: null });
     ctx.fillStyle = skin;
     ctx.beginPath(); ctx.arc(x, y - 92 * S, 12 * S, 0, Math.PI * 2); ctx.fill();
     px(x - 12 * S, y - 100 * S, 24 * S, 4 * S, "#d81f1a");
-    // рука по прицелу
     const h = hand();
     ctx.strokeStyle = skin;
     ctx.lineWidth = Math.max(3, 7 * S);
@@ -482,13 +604,17 @@
     ctx.moveTo(x + 10 * S, y - 72 * S);
     ctx.lineTo(h.x, h.y);
     ctx.stroke();
+    if (state.onFire) {
+      px(x - 20 * S, y - 118 * S, 40 * S, 8 * S, "#ff5147");
+      text("HOT", x, y - 111 * S, 7 * S, "#ffd166", { shadow: null });
+    }
   }
 
-  function drawBall(x, y, r, rot) {
+  function drawBall(x, y, r, rot, fire) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rot);
-    ctx.fillStyle = "#f5842a";
+    ctx.fillStyle = fire ? "#ff9d2e" : "#f5842a";
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#7a3c10";
     ctx.lineWidth = Math.max(1, r * 0.14);
@@ -500,12 +626,11 @@
     ctx.moveTo(-r * 0.72, r * 0.72); ctx.quadraticCurveTo(0, r * 0.25, r * 0.72, r * 0.72);
     ctx.stroke();
     ctx.restore();
-    // блик-пиксель
     px(x - r * 0.45, y - r * 0.5, Math.max(1, r * 0.25), Math.max(1, r * 0.25), "rgba(255,255,255,0.7)");
   }
 
   function drawTrajectory() {
-    if (state.mode !== "playing" || !state.aim.down || state.ball) return;
+    if (state.scene !== "play" || !state.aim.down || state.ball) return;
     const g = geom();
     const h = hand();
     const v = perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power);
@@ -522,35 +647,43 @@
   }
 
   function drawPowerBar(g) {
-    if (state.mode !== "playing" || !state.aim.down || state.ball) return;
+    if (state.scene !== "play" || !state.aim.down || state.ball) return;
     const cells = 10;
     const cw = Math.max(3, 4.5 * S), ch = Math.max(4, 7 * S);
     const x0 = g.px - (cells * cw) / 2, y0 = g.groundY - 128 * S;
-    font(6 * S);
-    ctx.fillStyle = "#8a8a99";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText("POWER", g.px, y0 - 4);
+    text("POWER", g.px, y0 - 4, 6 * S, "#8a8a99", { shadow: null });
     const filled = Math.ceil(state.aim.power * cells);
     for (let i = 0; i < cells; i++) {
       const on = i < filled;
-      const c = !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147";
-      px(x0 + i * cw, y0, cw - 1, ch, c);
+      px(x0 + i * cw, y0, cw - 1, ch, !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147");
     }
   }
 
+  function drawHeart(x, y, filled) {
+    const H = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
+    const c = 2 * S;
+    for (let r = 0; r < H.length; r++) {
+      for (let q = 0; q < 7; q++) {
+        if (H[r][q] === "1") px(x + q * c, y + r * c, c, c, filled ? "#ff5147" : "#3a3a4d");
+      }
+    }
+  }
+
+  function drawPlayHUD(g) {
+    const f = Math.max(5, Math.round(5 * S));
+    text("SCORE " + pad(state.score), 4, 10, f, "#ffd166", { align: "left" });
+    text("HI " + pad(Math.max(state.hi, state.score)), iw / 2, 10, f, "#7bf1ff");
+    text("STAGE " + pad2(state.stage), iw - 4, 10, f, "#fff", { align: "right" });
+    text("КОРЗИН " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
+    for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives);
+  }
+
   function drawPopups(dt) {
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    font(9 * S);
     for (const p of state.popups) {
       p.t += dt;
       ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
       const y = p.y - p.t * 34 * S;
-      ctx.fillStyle = "#000";
-      ctx.fillText(p.txt, p.x + 2, y + 2);
-      ctx.fillStyle = p.color;
-      ctx.fillText(p.txt, p.x, y);
+      text(p.txt, p.x, y, 8 * S, p.color);
     }
     ctx.globalAlpha = 1;
     state.popups = state.popups.filter((p) => p.t < p.life);
@@ -567,45 +700,137 @@
     state.parts = state.parts.filter((p) => p.t < p.life);
   }
 
+  /* ---------- сцены ---------- */
+  const blink = (hz = 2) => Math.floor(state.t * hz) % 2 === 0;
+
+  function drawTitle() {
+    drawBg();
+    const cx = iw / 2;
+    text("HI-SCORE " + pad(state.hi), cx, 16, 7, "#7bf1ff");
+    const big = Math.min(iw * 0.1, 24);
+    text("B-BALL", cx, ih * 0.26, big, "#ffd166", { shadow: "#d81f1a" });
+    text("FUNNY", cx, ih * 0.26 + big * 1.4, big, "#7bf1ff", { shadow: "#1d4ed8" });
+    drawBall(cx, ih * 0.5, Math.min(iw, ih) * 0.055, state.t * 1.5, false);
+    if (blink()) text("PUSH START BUTTON", cx, ih * 0.68, 8, "#fff");
+    text("МЫШЬ/ПАЛЕЦ - ПРИЦЕЛ", cx, ih * 0.78, 6, "#8a8a99");
+    text("ЗАЖМИ - ЗАРЯД, ОТПУСТИ - БРОСОК", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
+    text("3 SWISH ПОДРЯД = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
+    text("© 1987 B-BALL COIN-OP", cx, ih * 0.94, 6, "#8a8a99");
+  }
+
+  function drawIntro() {
+    drawBg();
+    const cx = iw / 2;
+    text("STAGE " + pad2(state.stage), cx, ih * 0.4, Math.min(iw * 0.09, 20), "#ffd166", { shadow: "#d81f1a" });
+    text(STAGE_NAMES[(state.stage - 1) % STAGE_NAMES.length], cx, ih * 0.52, 7, "#fff");
+    text("КОРЗИН: " + needFor(state.stage), cx, ih * 0.62, 7, "#7bf1a8");
+    if (state.stage >= 2) text("КОЛЬЦО ДВИГАЕТСЯ!", cx, ih * 0.7, 6, "#ff5147");
+  }
+
+  function drawClear() {
+    drawBg();
+    const cx = iw / 2;
+    text("STAGE CLEAR!", cx, ih * 0.36, Math.min(iw * 0.08, 16), "#7bf1a8", { shadow: "#0a3a20" });
+    text("БОНУС " + state.lastBonus, cx, ih * 0.5, 10, "#ffd166");
+    for (let i = 0; i < 3; i++) drawHeart(cx - 3 * 18 * S + i * 18 * S + (18 * S - 14 * S) / 2, ih * 0.6, i < state.lives);
+    text("SCORE " + pad(state.score), cx, ih * 0.72, 7, "#fff");
+  }
+
+  function drawOver() {
+    drawBg();
+    const cx = iw / 2;
+    text("GAME OVER", cx, ih * 0.38, Math.min(iw * 0.1, 22), "#ff5147", { shadow: "#5f0806" });
+    if (state.newHi && blink(3)) text("НОВЫЙ РЕКОРД!", cx, ih * 0.52, 9, "#ffd166");
+    text("SCORE " + pad(state.score), cx, ih * 0.64, 9, "#fff");
+    text("HI " + pad(state.hi), cx, ih * 0.64 + 16 * S, 7, "#7bf1ff");
+  }
+
+  function drawContinue() {
+    drawBg();
+    const cx = iw / 2;
+    const n = clamp(9 - Math.floor(state.sceneT), 0, 9);
+    if (n !== state.contShown) {
+      state.contShown = n;
+      if (n > 0) sfx.tick();
+    }
+    text("CONTINUE?", cx, ih * 0.28, Math.min(iw * 0.09, 16), "#fff", { shadow: "#d81f1a" });
+    text(String(n), cx, ih * 0.55, Math.min(iw * 0.2, 40), "#ffd166", { shadow: "#d81f1a" });
+    if (blink()) text("НАЖМИ, ЧТОБЫ ПРОДОЛЖИТЬ", cx, ih * 0.74, 7, "#7bf1a8");
+    text("SCORE " + pad(state.score), cx, ih * 0.86, 7, "#fff");
+  }
+
+  function drawPlay(g, dt) {
+    drawCourt(g);
+    drawHoop(g);
+    drawPlayer(g);
+    drawTrajectory();
+    drawPowerBar(g);
+    if (state.ball) drawBall(state.ball.x, state.ball.y, state.ball.r, state.ball.rot, state.onFire);
+    else {
+      const h = hand();
+      drawBall(h.x, h.y, g.ballR, 0, state.onFire);
+    }
+    stepParts(dt);
+    drawPopups(dt);
+    drawPlayHUD(g);
+  }
+
   /* ---------- главный цикл ---------- */
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.033, (now - last) / 1000);
     last = now;
-    const g = geom();
+    state.t += dt;
 
-    if (state.mode === "playing") {
-      state.timeLeft -= dt;
-      if (state.timeLeft <= 0) {
-        state.timeLeft = 0;
-        updateHud();
-        endGame();
-      }
-      if (state.aim.down && !state.ball) {
+    if (state.scene === "play") {
+      // движение кольца по стадии
+      state.hoopPhase += dt * (0.8 + state.stage * 0.12);
+      const amp = state.stage >= 2 ? Math.min((10 + state.stage * 3) * S, 38 * S) : 0;
+      const ax = state.stage >= 4 ? Math.min((6 + state.stage * 2) * S, 22 * S) : 0;
+      state.hoopOff.dy = Math.sin(state.hoopPhase) * amp;
+      state.hoopOff.dx = Math.sin(state.hoopPhase * 0.63) * ax;
+      // геймплей
+      if (state.aim.down && !state.ball && state.clearT < 0) {
         state.aim.power = Math.min(1, state.aim.power + dt / 0.75);
       }
       if (state.ball) stepBall(state.ball, dt);
-      updateHud();
+      if (state.clearT >= 0) {
+        state.clearT -= dt;
+        if (state.clearT < 0) stageClear();
+      }
+    } else if (state.scene === "intro") {
+      state.sceneT += dt;
+      if (state.sceneT > 1.7) { state.scene = "play"; state.sceneT = 0; }
+    } else if (state.scene === "clear") {
+      state.sceneT += dt;
+      if (state.sceneT > 2.3) nextStage();
+    } else if (state.scene === "over") {
+      state.sceneT += dt;
+      if (state.sceneT > 2.4) { state.scene = "continue"; state.sceneT = 0; state.contShown = 9; }
+    } else if (state.scene === "continue") {
+      state.sceneT += dt;
+      if (state.sceneT > 9.8) toTitle();
+    } else if (state.scene === "title") {
+      state.sceneT += dt;
     }
     if (state.netT > 0) state.netT = Math.max(0, state.netT - dt * 2.2);
     if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
+
+    scheduleMusic();
 
     ctx.save();
     if (state.shake > 0) {
       ctx.translate((Math.random() * 2 - 1) * state.shake * 7 * S, (Math.random() * 2 - 1) * state.shake * 7 * S);
     }
-    drawBackground(g);
-    drawHoop(g);
-    drawPlayer(g);
-    drawTrajectory();
-    drawPowerBar(g);
-    if (state.ball) drawBall(state.ball.x, state.ball.y, state.ball.r, state.ball.rot);
-    else if (state.mode === "playing") {
-      const h = hand();
-      drawBall(h.x, h.y, g.ballR, 0);
+    const g = geom();
+    switch (state.scene) {
+      case "title": drawTitle(); break;
+      case "intro": drawIntro(); break;
+      case "play": drawPlay(g, dt); break;
+      case "clear": drawClear(); break;
+      case "over": drawOver(); break;
+      case "continue": drawContinue(); break;
     }
-    stepParts(dt);
-    drawPopups(dt);
     ctx.restore();
 
     requestAnimationFrame(frame);

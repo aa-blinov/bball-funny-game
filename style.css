@@ -11,7 +11,6 @@ html, body {
   color: #f2f2f5;
 }
 
-/* фон зала с髮 pixel-сеткой */
 body {
   background-color: #07070c;
   background-image:
@@ -130,41 +129,7 @@ body {
   background: radial-gradient(ellipse at center, transparent 52%, rgba(0, 0, 0, 0.55) 100%);
 }
 
-/* ---------- HUD ---------- */
-#hud {
-  position: absolute;
-  top: 0; left: 0; right: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
-  z-index: 5;
-  pointer-events: none;
-}
-.stats { display: flex; gap: 8px; }
-.stat {
-  background: rgba(0, 0, 0, 0.78);
-  border: 3px solid #fff;
-  box-shadow: 4px 4px 0 #000;
-  padding: 6px 10px;
-  text-align: center;
-  min-width: 62px;
-}
-.stat .label {
-  display: block;
-  font-size: 6px;
-  color: #7bf1a8;
-  margin-bottom: 5px;
-  letter-spacing: 1px;
-}
-.stat .value {
-  display: block;
-  font-size: 15px;
-  color: #ffd166;
-  text-shadow: 2px 2px 0 #7a1020;
-}
-#hudTime.low { color: #ff5147; animation: blink 0.4s steps(2, start) infinite; }
-
+/* ---------- кнопки (низ справа) ---------- */
 .hud-buttons {
   position: absolute;
   right: 10px;
@@ -183,59 +148,8 @@ body {
   font-size: 15px;
   cursor: pointer;
 }
+.icon-btn.off { color: #666; border-color: #666; }
 .icon-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
-
-/* ---------- стартовый экран ---------- */
-#overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(3, 3, 8, 0.85);
-  z-index: 10;
-  padding: 16px;
-  transition: opacity 0.2s;
-}
-#overlay.hidden { opacity: 0; pointer-events: none; }
-.card {
-  max-width: 520px;
-  width: 100%;
-  max-height: 100%;
-  overflow-y: auto;
-  text-align: center;
-  background: #0a0a12;
-  border: 4px solid #fff;
-  box-shadow: 8px 8px 0 #d81f1a, 0 0 46px rgba(216, 31, 26, 0.4);
-  padding: clamp(18px, 4vw, 30px);
-}
-.card h1 {
-  font-size: clamp(17px, 6vw, 32px);
-  line-height: 1.5;
-  color: #ffd166;
-  text-shadow: 3px 3px 0 #d81f1a, 6px 6px 0 #1d4ed8;
-  margin-bottom: 18px;
-}
-.card p {
-  font-size: clamp(7px, 2vw, 9px);
-  line-height: 2.1;
-  color: #c9c9d2;
-  margin-bottom: 22px;
-}
-.btn {
-  font-family: "Press Start 2P", monospace;
-  font-size: clamp(10px, 2.6vw, 14px);
-  color: #fff;
-  background: #d81f1a;
-  border: 0;
-  border-radius: 0;
-  padding: 16px 26px;
-  cursor: pointer;
-  box-shadow: 0 6px 0 #7a1020, 5px 5px 0 #000;
-  animation: blink 1.2s steps(2, start) infinite;
-}
-.btn:hover { background: #f0322a; }
-.btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #7a1020, 3px 3px 0 #000; animation: none; }
 
 /* ---------- панель управления (декор) ---------- */
 .deck {

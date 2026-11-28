@@ -73,7 +73,7 @@
     "СТАРТОВАЯ АРЕНА", "ФИНАЛ КУБКА",
   ];
 
-  function needFor(stage) { return 2 + Math.floor(stage / 2); }
+  function needFor(stage) { return 2 + Math.floor((stage + 1) / 2); }
 
   function rimYBase() {
     // кольцо выше головы игрока и с запасом под щит
@@ -87,7 +87,8 @@
     const hoopBaseX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
       groundY: ih * 0.87,
-      px: Math.max(iw * 0.17, 34 * S + 10),
+      // с каждой стадией игрок отходит дальше: дольше полёт, тоньше тайминг
+      px: Math.max(iw * 0.17, 34 * S + 10) + Math.min((state.stage - 1) * 4 * S, iw * 0.12),
       hoopX: hoopBaseX + state.hoopOff.dx,
       rimY: rimYBase() + state.hoopOff.dy,
       rimR,
@@ -825,6 +826,7 @@
     text(STAGE_NAMES[(state.stage - 1) % STAGE_NAMES.length], cx, ih * 0.52, 7, "#fff");
     text("КОРЗИН: " + needFor(state.stage), cx, ih * 0.62, 7, "#7bf1a8");
     if (state.stage >= 2) text("КОЛЬЦО ДВИГАЕТСЯ!", cx, ih * 0.7, 6, "#ff5147");
+    if (state.stage >= 4) text("БЫСТРЕЕ И ДАЛЬШЕ!", cx, ih * 0.7 + 12 * S, 6, "#ff9d2e");
   }
 
   function drawClear() {
@@ -862,6 +864,7 @@
   }
 
   function drawPlay(g, dt) {
+    drawBg(); // очищаем кадр: иначе мяч и попапы оставляют «шлейф»
     drawCourt(g);
     drawHoop(g);
     drawPlayer(g);
@@ -880,15 +883,18 @@
   /* ---------- детерминированный игровой цикл ---------- */
   function update(fdt) {
     if (state.scene === "play") {
-      // движение кольца по стадиям
-      state.hoopPhase += fdt * (0.8 + state.stage * 0.12);
-      const ax = state.stage >= 2 ? Math.min((6 + state.stage * 2) * S, 20 * S) : 0;
+      // движение кольца — растёт по стадиям: скорость, амплитуда, оба измерения
+      state.hoopPhase += fdt * (0.9 + 0.22 * state.stage);
+      const ax = state.stage >= 2 ? Math.min((6 + 3 * state.stage) * S, 26 * S) : 0;
       const base = rimYBase();
-      const ampY = state.stage >= 3
-        ? clamp((8 + state.stage * 2) * S, 0, Math.min(30 * S, base - 52 * S - 6))
-        : 0;
-      state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax; // уходит влево — щит не вылезет
-      state.hoopOff.dy = Math.sin(state.hoopPhase) * ampY;
+      // вверх амплитуду держит щит, вниз — пол с сеткой; берём ход по факту места
+      const grow = (8 + 3 * state.stage) * S;
+      const ampUp = state.stage >= 3 ? clamp(grow, 0, Math.min(34 * S, base - 52 * S - 6)) : 0;
+      const ampDown = state.stage >= 3 ? clamp(grow, 0, Math.min(34 * S, ih * 0.87 - base - 66 * S)) : 0;
+      // dx влево (щит не вылезет), dy — вниз/вверх с разными пределами
+      state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax;
+      const swing = Math.sin(state.hoopPhase);
+      state.hoopOff.dy = swing >= 0 ? swing * ampDown : swing * ampUp;
 
       if (state.aim.down && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
         // заряд копится только когда палец/курсор замер: прицеливание не «съедает» мощность

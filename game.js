@@ -99,6 +99,7 @@
     continues: 3,
     ball: null,
     aim: { ang: -1.0, down: false, power: 0 },
+    lastAimMove: 0,
     popups: [], parts: [], netT: 0, shake: 0,
     clearT: -1, contShown: 9,
     hoopPhase: 0, hoopOff: { dx: 0, dy: 0 },
@@ -322,7 +323,8 @@
   function shoot() {
     const g = geom();
     const h = hand();
-    const v = perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power);
+    // плато: даже паническое «зажать до упора» даёт лёгкий перелёт, а не гарантированный мимо
+    const v = perfectSpeed(state.aim.ang) * (0.82 + 0.24 * state.aim.power);
     state.ball = {
       x: h.x, y: h.y,
       vx: Math.cos(state.aim.ang) * v,
@@ -373,7 +375,7 @@
     if (state.stage === 1) {
       // прогрев: на первой стадии промахи не отнимают жизни
       state.combo = 0;
-      popup("РАЗОГРЕВ", g.px, g.groundY - 150 * S, "#7bf1a8");
+      popup("БЕЗ ШТРАФА", g.px, g.groundY - 150 * S, "#7bf1a8");
       return;
     }
     state.combo = 0;
@@ -485,8 +487,12 @@
   const DEG = Math.PI / 180;
   function updateAim(e) {
     const p = toGame(e);
-    const h = hand();
-    state.aim.ang = clamp(Math.atan2(p.y - h.y, p.x - h.x), -85 * DEG, -25 * DEG);
+    const g = geom();
+    // угол от НЕПОДВИЖНОГО плеча: рука крутится вместе с прицелом,
+    // и расчёт от неё создаёт петлю обратной связи (прицел дёргается)
+    const sx = g.px, sy = g.groundY - 82 * S;
+    state.aim.ang = clamp(Math.atan2(p.y - sy, p.x - sx), -85 * DEG, -25 * DEG);
+    state.lastAimMove = state.t;
   }
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
@@ -509,8 +515,9 @@
     if (state.scene === "play") updateAim(e);
   });
   function release(e) {
+    // указатель с последнего move не двигался: угол не пересчитываем —
+    // иначе рука сдвигается и бросок улетает не по прицеленной дуге
     if (state.scene === "play" && state.aim.down) {
-      updateAim(e);
       shoot();
     }
     state.aim.down = false;
@@ -721,7 +728,7 @@
       // зелёная «идеальная» дуга — обучение на первом броске
       simulateArc(perfectSpeed(state.aim.ang), 8, "rgba(123,241,168,0.6)");
     }
-    simulateArc(perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power), 4, "rgba(255,255,255,0.4)");
+    simulateArc(perfectSpeed(state.aim.ang) * (0.82 + 0.24 * state.aim.power), 4, "rgba(255,255,255,0.4)");
   }
 
   function drawPowerBar(g) {
@@ -735,12 +742,10 @@
       const on = i < filled;
       px(x0 + i * cw, y0, cw - 1, ch, !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147");
     }
-    if (state.stage === 1 && state.baskets === 0) {
-      // зелёная зона «идеальной» мощности на обучении
-      ctx.strokeStyle = "#7bf1a8";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
-    }
+    // зелёная зона «идеальной» мощности — ориентир всегда виден
+    ctx.strokeStyle = "rgba(123,241,168,0.8)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
   }
 
   function drawHeart(x, y, filled) {
@@ -877,7 +882,8 @@
       state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax; // уходит влево — щит не вылезет
       state.hoopOff.dy = Math.sin(state.hoopPhase) * ampY;
 
-      if (state.aim.down && state.clearT < 0) {
+      if (state.aim.down && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
+        // заряд копится только когда палец/курсор замер: прицеливание не «съедает» мощность
         state.aim.power = Math.min(1, state.aim.power + fdt / 0.75);
       }
       if (state.ball) stepBall(state.ball, fdt);

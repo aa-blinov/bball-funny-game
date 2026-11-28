@@ -8,7 +8,7 @@
   const musicBtn = document.getElementById("musicBtn");
   const restartBtn = document.getElementById("restartBtn");
 
-  /* ---------- пиксельный рендер ---------- */
+  /* ---------- pixel rendering ---------- */
   let iw = 320, ih = 240, P = 4, S = 1;
   let stars = [];
   function resize() {
@@ -21,8 +21,8 @@
     canvas.width = iw;
     canvas.height = ih;
     ctx.imageSmoothingEnabled = false;
-    // масштаб от высоты, с потолком 1.05: игрок меньше — над кольцом
-    // остаётся воздух для вертикального качания
+// scale from height, capped at 1.05: a smaller player leaves air above the rim
+// for the vertical swing
     S = Math.max(0.55, Math.min(1.05, ih / 260));
     stars = [];
     const n = Math.round((iw * ih) / 700);
@@ -35,7 +35,7 @@
         s: Math.random() < 0.85 ? 1 : 2,
       });
     }
-    // ресайз в бою: непопавший мяч переносим в новые координаты (бросок не отменяем и не штрафуем)
+    // resize mid-flight: move the live ball into new coordinates (no cancel, no penalty)
     try {
       if (state.scene === "play" && state.ball) {
         const b = state.ball;
@@ -57,9 +57,9 @@
     };
   }
 
-  /* ---------- константы ---------- */
+  /* ---------- constants ---------- */
   const G = 1500;
-  const STEP = 1 / 120;          // фиксированный шаг физики — детерминизм на любом FPS
+  const STEP = 1 / 120;          // fixed physics step — deterministic on any frame rate
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
@@ -68,16 +68,21 @@
   const pad2 = (n) => String(n).padStart(2, "0");
 
   const STAGE_NAMES = [
-    "ДВОР ПЕРЕД ДОМОМ", "ШКОЛЬНЫЙ ЗАЛ", "ПЛОЩАДКА В ПАРКЕ",
-    "ДЕРЕВЯННЫЙ РИМ", "НОЧНОЙ ГОРОД", "КРЫША ДОМА",
-    "СТАРТОВАЯ АРЕНА", "ФИНАЛ КУБКА",
+    "BACKYARD HOOP", "SCHOOL GYM", "PARK COURT",
+    "WOODEN RIM", "NIGHT CITY", "ROOFTOP",
+    "STAR ARENA", "CUP FINAL",
   ];
 
   function needFor(stage) { return 2 + Math.floor((stage + 1) / 2); }
 
+  const GROUND = 0.82; // floor line: below it lies the parquet with court markings
+
+  const RIM_H = 132; // rim height above the floor in player-height units
+
   function rimYBase() {
-    // кольцо выше головы игрока и с запасом под щит
-    return clamp(Math.min(ih * 0.27, ih * 0.87 - 150 * S), 58 * S, ih * 0.42);
+// rim height follows the player's height, not the screen height:
+// otherwise a portrait phone puts the rim so high that no shot is realistic
+    return clamp(ih * GROUND - RIM_H * S, 58 * S, ih * 0.62);
   }
 
   function geom() {
@@ -86,8 +91,8 @@
     const boardW = Math.max(12, 26 * S);
     const hoopBaseX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
-      groundY: ih * 0.87,
-      // с каждой стадией игрок отходит дальше: дольше полёт, тоньше тайминг
+      groundY: ih * GROUND,
+      // the shooter steps back every stage: longer flight, tighter timing
       px: Math.max(iw * 0.17, 34 * S + 10) + Math.min((state.stage - 1) * 4 * S, iw * 0.12),
       hoopX: hoopBaseX + state.hoopOff.dx,
       rimY: rimYBase() + state.hoopOff.dy,
@@ -97,7 +102,7 @@
     };
   }
 
-  /* ---------- состояние ---------- */
+  /* ---------- state ---------- */
   const state = {
     scene: "title", // title | intro | play | clear | over | continue
     sceneT: 0, t: 0,
@@ -115,7 +120,7 @@
     muted: localStorage.getItem(MUTE_KEY) === "1",
     musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
   };
-  // состояние кнопок — пиксельными иконками (CSS-класс .off), без эмодзи
+  // button state is drawn by pixel icons (CSS class .off), no emoji
   function syncIconButtons() {
     muteBtn.classList.toggle("off", state.muted);
     muteBtn.setAttribute("aria-pressed", String(!state.muted));
@@ -128,15 +133,15 @@
     const g = geom();
     const shX = g.px, shY = g.groundY - 82 * S;
     const a = state.aim.ang;
-    return { x: shX + Math.cos(a) * 50 * S, y: shY + Math.sin(a) * 50 * S };
+    return { x: shX + Math.cos(a) * 46 * S, y: shY + Math.sin(a) * 46 * S };
   }
 
-  // скорость, при которой дуга проходит через центр кольца.
-  // Экранные координаты: Y растёт ВНИЗ, поэтому dy - dx*tan(ang).
+// speed at which the arc passes through the rim centre.
+// Screen coordinates: Y grows DOWN, hence dy - dx*tan(ang).
   function speedFor(ang, dx, dy) {
     const c = Math.cos(ang);
     const denom = 2 * c * c * (dy - dx * Math.tan(ang));
-    if (denom <= 1) return 0; // недостижимо: прицел ниже линии взгляда на кольцо
+    if (denom <= 1) return 0; // unreachable: the aim points below the line of sight to the rim
     return Math.sqrt((G * dx * dx) / denom);
   }
   function perfectSpeed(ang) {
@@ -146,13 +151,13 @@
     const dy = g.rimY - h.y;
     const v = speedFor(ang, dx, dy);
     if (v > 0) return v;
-    // настильный прицел: честный «недолёт» — летит по выбранному направлению и падает раньше
+    // flat aim: an honest undershoot — flies along the chosen direction and drops short
     const los = Math.atan2(dy, dx);
     const rescue = speedFor(clamp(los - 25 * Math.PI / 180, -85 * Math.PI / 180, -25 * Math.PI / 180), dx, dy) || 600;
     return clamp(rescue * 0.85, 220, 900);
   }
 
-  /* ---------- звук ---------- */
+  /* ---------- audio ---------- */
   let AC = null;
   function ensureAudio() {
     if (!AC) {
@@ -200,7 +205,7 @@
     oneUp: () => { [659, 784, 988].forEach((f, i) => tone(f, 0.1, "square", 0.1, i * 0.08)); },
   };
 
-  // чиптюн-луп
+  // chiptune loop
   const N = { A2: 110, B2: 123.47, D3: 146.83, E3: 164.81, G3: 196, A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, G4: 392, A4: 440, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99 };
   const LEAD = [
     N.A4, 0, N.C5, 0, N.E5, 0, N.C5, 0,
@@ -229,10 +234,10 @@
     }
   }
 
-  /* ---------- попапы и частицы ---------- */
-  const SCORE_SWISH = ["SWISH!", "ЧИСТО!", "КРАСОТА!"];
-  const SCORE_RIM = ["ЕСТЬ!", "В ТОЧКУ!", "НЕПЛОХО!"];
-  const MISS = ["МИМО...", "КУДА?", "ЕЩЁ РАЗОК!", "НЕ ТУДА!"];
+  /* ---------- popups and particles ---------- */
+  const SCORE_SWISH = ["SWISH!", "NOTHING BUT NET!", "CLEAN!"];
+  const SCORE_RIM = ["BANK IT!", "IN YOUR FACE!", "NICE!"];
+  const MISS = ["AIR BALL!", "SO CLOSE!", "BRICK!", "OFF TARGET!"];
   const rnd = (arr) => arr[(Math.random() * arr.length) | 0];
   function popup(txt, x, y, color) {
     state.popups.push({ txt, x, y, t: 0, life: 1.15, color: color || "#fff" });
@@ -249,7 +254,7 @@
     }
   }
 
-  /* ---------- смена сцен ---------- */
+  /* ---------- scene changes ---------- */
   function bumpHi() {
     if (state.score > state.hi) {
       state.hi = state.score;
@@ -332,11 +337,11 @@
     state.aim.down = false;
   }
 
-  /* ---------- бросок и физика ---------- */
+  /* ---------- shooting and physics ---------- */
   function shoot() {
     const g = geom();
     const h = hand();
-    // плато: даже паническое «зажать до упора» даёт лёгкий перелёт, а не гарантированный мимо
+    // plateau: even a panicky full charge gives a slight overshoot, not a guaranteed miss
     const v = perfectSpeed(state.aim.ang) * (0.82 + 0.24 * state.aim.power);
     state.ball = {
       x: h.x, y: h.y,
@@ -366,7 +371,7 @@
         burst(g.px, g.groundY - 80 * S, "#ffd166", 22, 170 * S);
       }
     }
-    // рим не сбрасывает комбо — только промах
+    // a rim hit does not break the combo — only a miss does
     const base = swish ? 300 : 100;
     const pts = state.onFire ? base * 2 : base;
     state.score += pts;
@@ -383,18 +388,18 @@
   }
 
   function onMiss() {
-    if (state.clearT >= 0) return; // стадия уже пройдена
+    if (state.clearT >= 0) return; // the stage is already cleared
     const g = geom();
     if (state.stage === 1) {
-      // прогрев: на первой стадии промахи не отнимают жизни
+      // warm-up: misses on stage 1 cost no lives
       state.combo = 0;
-      popup("БЕЗ ШТРАФА", g.px, g.groundY - 150 * S, "#7bf1a8");
+      popup("NO PENALTY", g.px, g.groundY - 150 * S, "#7bf1a8");
       return;
     }
     state.combo = 0;
     state.onFire = false;
     state.lives--;
-    const why = state.ball && state.ball.rimTouched ? "ОБОД!" : rnd(MISS);
+    const why = state.ball && state.ball.rimTouched ? "RIM!" : rnd(MISS);
     popup(why, g.hoopX, g.rimY - 52 * S, "#8a8a99");
     if (state.lives <= 0) {
       gameOver();
@@ -403,7 +408,7 @@
     }
   }
 
-  // один физический подшаг (полушаг STEP/2 — защита от туннелирования)
+  // one physics sub-step (half of STEP — anti-tunnelling)
   function subStep(b, h) {
     const g = geom();
     const prevY = b.y;
@@ -424,7 +429,7 @@
     if (b.x + b.r > iw) { b.x = iw - b.r; b.vx = -Math.abs(b.vx) * 0.6; }
     if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy) * 0.6; }
 
-    // щит (обе стороны)
+    // backboard (both sides)
     const boardX = g.hoopX + g.rimR + 2;
     const boardTop = g.rimY - 52 * S;
     const boardBot = g.rimY + 10 * S;
@@ -440,7 +445,7 @@
       sfx.bounce();
     }
 
-    // штанги обода
+    // rim posts
     for (const sx of [-1, 1]) {
       const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = Math.max(2, 2.5 * S);
       const dx = b.x - cx, dy = b.y - cy;
@@ -459,7 +464,7 @@
       }
     }
 
-    // пролёт через кольцо сверху вниз
+    // pass through the hoop from above
     if (!b.scored && prevY < g.rimY && b.y >= g.rimY && Math.abs(b.x - g.hoopX) < g.rimR - 4 && b.vy > 0) {
       b.scored = true;
       b.scoredAt = state.t;
@@ -469,7 +474,7 @@
 
   function stepBall(b, fdt) {
     const g = geom();
-    // пламя ON FIRE
+    // ON FIRE flames
     if (state.onFire && Math.random() < fdt * 30) {
       state.parts.push({
         x: b.x + (Math.random() * 8 - 4), y: b.y + (Math.random() * 8 - 4),
@@ -481,9 +486,9 @@
     subStep(b, fdt / 2);
     if (state.ball) subStep(b, fdt / 2);
 
-    // попадание: мяч убираем быстро, не ждём отскоков
+    // score: clear the ball quickly, no rebounds
     if (b.scored && state.t - b.scoredAt > 0.6) { state.ball = null; return; }
-    // промах: как только мяч успокоился (или слишком долго)
+    // miss: as soon as the ball rests (or takes too long)
     const onFloor = Math.abs(b.y + b.r - g.groundY) < 1 && b.vy === 0;
     if (!b.scored) {
       if (onFloor && Math.hypot(b.vx, b.vy) < 40) {
@@ -496,13 +501,13 @@
     }
   }
 
-  /* ---------- ввод ---------- */
+  /* ---------- input ---------- */
   const DEG = Math.PI / 180;
   function updateAim(e) {
     const p = toGame(e);
     const g = geom();
-    // угол от НЕПОДВИЖНОГО плеча: рука крутится вместе с прицелом,
-    // и расчёт от неё создаёт петлю обратной связи (прицел дёргается)
+// angle from a FIXED shoulder: the arm rotates with the aim,
+// so measuring from the hand creates a feedback loop (the aim jitters)
     const sx = g.px, sy = g.groundY - 82 * S;
     state.aim.ang = clamp(Math.atan2(p.y - sy, p.x - sx), -85 * DEG, -25 * DEG);
     state.lastAimMove = state.t;
@@ -528,8 +533,8 @@
     if (state.scene === "play") updateAim(e);
   });
   function release(e) {
-    // указатель с последнего move не двигался: угол не пересчитываем —
-    // иначе рука сдвигается и бросок улетает не по прицеленной дуге
+// the pointer has not moved since the last event: keep the angle,
+// otherwise the arm shifts and the shot leaves off the aimed arc
     if (state.scene === "play" && state.aim.down) {
       shoot();
     }
@@ -545,7 +550,7 @@
     if (state.scene === "play" && state.t - resetArmed > 2) {
       resetArmed = state.t;
       const g = geom();
-      popup("СБРОС? НАЖМИ ЕЩЁ РАЗ", iw / 2, Math.max(30, g.rimY - 90 * S), "#ffd166");
+      popup("RESET? TAP AGAIN", iw / 2, Math.max(30, g.rimY - 90 * S), "#ffd166");
       return;
     }
     bumpHi();
@@ -564,17 +569,29 @@
     syncIconButtons();
   });
 
-  /* ---------- отрисовка ---------- */
+  /* ---------- drawing ---------- */
   function px(x, y, w, h, c) {
     ctx.fillStyle = c;
     ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h));
   }
+  // two fonts: chunky arcade display for titles, Silkscreen for everything else
+  const FONT_UI = 'Silkscreen, "Press Start 2P", monospace';
+  const FONT_DISPLAY = '"Press Start 2P", monospace';
+
   function text(str, x, y, size, color, opts = {}) {
-    const { align = "center", shadow = "#000" } = opts;
-    ctx.font = `${Math.max(5, Math.round(size))}px "Press Start 2P", monospace`;
+    const { align = "center", shadow = "#000", font = FONT_UI } = opts;
+    const limit = align === "left" ? iw - x - 4 : align === "right" ? x - 4 : iw - 8;
+    let px0 = Math.max(5, Math.round(size));
+    ctx.font = `${px0}px ${font}`;
+    // auto-shrink: text must never overflow the screen (critical on a narrow phone)
+    const w = ctx.measureText(str).width;
+    if (w > limit && w > 0) {
+      px0 = Math.max(5, Math.floor(px0 * limit / w));
+      ctx.font = `${px0}px ${font}`;
+    }
     ctx.textAlign = align;
     ctx.textBaseline = "alphabetic";
-    const off = Math.max(1, Math.round(size / 8));
+    const off = Math.max(1, Math.round(px0 / 8));
     if (shadow) { ctx.fillStyle = shadow; ctx.fillText(str, x + off, y + off); }
     ctx.fillStyle = color;
     ctx.fillText(str, x, y);
@@ -590,27 +607,96 @@
     for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
   }
 
+  // markings lie on the parquet: the floor is in perspective, lines share its plane
   function drawCourt(g) {
-    px(0, g.groundY, iw, 3, "rgba(255,255,255,0.14)");
-    for (let x = 0; x < iw; x += 4) px(x, g.groundY + 4, 2, 1, "rgba(255,255,255,0.06)");
-    const m = Math.min(iw, ih);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, m * 0.16, Math.PI, 0); ctx.stroke();
-    ctx.strokeStyle = "rgba(216,31,26,0.45)";
-    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, m * 0.26, Math.PI, 0); ctx.stroke();
-    const kw = 24 * S;
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    const top = g.groundY;
+    const band = Math.max(12, ih - top);            // how much of the screen the floor takes
+    const dep = (d) => top + band * d;              // 0 — far edge, 1 — front edge
+    const wid = (d) => 1 + 0.55 * d;                // wider closer to the viewer
+
+    // parquet
+    const grad = ctx.createLinearGradient(0, top, 0, ih);
+    grad.addColorStop(0, "#5a3527");
+    grad.addColorStop(0.45, "#41251d");
+    grad.addColorStop(1, "#2b181b");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, top, iw, band);
+
+    // planks: seams get denser towards the far edge (perspective)
+    for (let k = 1; k <= 6; k++) {
+      const d = Math.pow(k / 6, 1.6);
+      px(0, dep(d), iw, 1, "rgba(20,8,10,0.45)");
+      px(0, dep(d) + 1, iw, 1, "rgba(255,235,220,0.13)");
+    }
+    // varnish highlights
+    for (let k = 0; k < 9; k++) {
+      const d = 0.12 + 0.09 * k;
+      const w = (7 + ((k * 29) % 14)) * S;
+      const x = ((k * 61) % Math.max(1, Math.round(iw))) - 8;
+      px(x, dep(d), w, 1, "rgba(255,235,220,0.07)");
+    }
+
+    // far edge of the floor
+    px(0, top - 1, iw, 2, "rgba(255,245,235,0.34)");
+    px(0, top + 1, iw, 1, "rgba(0,0,0,0.45)");
+
+    const line = Math.max(1.6, 2.2 * S);
+    const rx3 = Math.max(22 * S, g.hoopX - iw * 0.06);
+
+    // the paint — a floor-plane trapezoid: narrow at the board, wide towards the viewer
+    const dA = 0.08, dB = 0.58;
+    const laneFar = 13 * S * wid(dA), laneNear = 25 * S * wid(dB);
+    const lx = g.hoopX - rx3 * 0.62;
     ctx.beginPath();
-    ctx.moveTo(g.hoopX - kw, g.groundY); ctx.lineTo(g.hoopX - kw, g.rimY + 34 * S);
-    ctx.moveTo(g.hoopX + kw, g.groundY); ctx.lineTo(g.hoopX + kw, g.rimY + 34 * S);
-    ctx.arc(g.hoopX, g.rimY + 34 * S, kw, Math.PI, 0);
+    ctx.moveTo(lx - laneFar, dep(dA));
+    ctx.lineTo(lx + laneFar, dep(dA));
+    ctx.lineTo(lx + laneNear, dep(dB));
+    ctx.lineTo(lx - laneNear, dep(dB));
+    ctx.closePath();
+    ctx.fillStyle = "rgba(216,31,26,0.26)";
+    ctx.fill();
+    ctx.lineWidth = line;
+    ctx.strokeStyle = "rgba(255,245,235,0.42)";
     ctx.stroke();
-    for (let i = 0; i < 4; i++) {
-      const t = i / 4;
+
+    // three-point arc — an ellipse lying on the floor
+    ctx.lineWidth = line;
+    ctx.strokeStyle = "rgba(255,96,82,0.95)";
+    ctx.beginPath();
+    ctx.lineWidth = Math.max(2, 2.6 * S);
+    ctx.ellipse(g.hoopX, top + 1, rx3, band * 0.84, 0, 0, Math.PI);
+    ctx.stroke();
+
+    // free-throw line across the floor with its circle
+    const ftY = dep(0.42);
+    ctx.strokeStyle = "rgba(255,245,235,0.34)";
+    ctx.lineWidth = Math.max(1.4, 1.8 * S);
+    ctx.beginPath();
+    ctx.moveTo(0, ftY);
+    ctx.lineTo(g.hoopX + g.rimR * 0.5, ftY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(lx, ftY, Math.max(6, 12 * S * wid(0.42)), Math.max(2, 4 * S), 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // centre circle at the left edge
+    ctx.strokeStyle = "rgba(255,245,235,0.3)";
+    ctx.beginPath();
+    ctx.ellipse(4 * S, dep(0.46), Math.max(5, 11 * S), Math.max(2, 4 * S), 0, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+    px(3 * S, dep(0.06), Math.max(1, 1.5 * S), band * 0.82, "rgba(255,255,255,0.12)");
+
+    // baseline under the hoop runs into the depth
+    px(g.hoopX + g.rimR * 0.5, top, Math.max(1, 2 * S), band * 0.34, "rgba(255,255,255,0.16)");
+
+    // shadows on the parquet
+    ctx.fillStyle = "rgba(0,0,0,0.38)";
+    ctx.beginPath(); ctx.ellipse(g.px, top + 3 * S, 13 * S, 4 * S, 0, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 3; i++) {
+      const t = i / 3;
       ctx.fillStyle = `rgba(216,31,26,${0.10 * (1 - t)})`;
       ctx.beginPath();
-      ctx.arc(g.hoopX, g.rimY - 20 * S, (0.30 - t * 0.07) * Math.min(iw, ih), 0, Math.PI * 2);
+      ctx.ellipse(g.hoopX, dep(0.3), (0.20 - t * 0.05) * iw, (0.12 - t * 0.03) * band, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -717,7 +803,7 @@
     px(x - r * 0.45, y - r * 0.5, Math.max(1, r * 0.25), Math.max(1, r * 0.25), "rgba(255,255,255,0.7)");
   }
 
-  // превью совпадает с физикой: тот же фиксированный шаг
+  // preview matches the physics: same fixed step
   function simulateArc(v, drawEvery, color, maxSteps) {
     const g = geom();
     const h = hand();
@@ -736,7 +822,7 @@
     if (state.scene !== "play" || !state.aim.down) return;
     const tutorial = state.stage === 1 && state.baskets < 2;
     if (tutorial) {
-      // зелёная «идеальная» дуга — обучение на первом броске
+      // green "perfect" arc — tutorial on the first shot
       simulateArc(perfectSpeed(state.aim.ang), 8, "rgba(123,241,168,0.6)");
     }
     simulateArc(perfectSpeed(state.aim.ang) * (0.82 + 0.24 * state.aim.power), 4, "rgba(255,255,255,0.4)");
@@ -753,7 +839,7 @@
       const on = i < filled;
       px(x0 + i * cw, y0, cw - 1, ch, !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147");
     }
-    // зелёная зона «идеальной» мощности — ориентир всегда виден
+    // green "perfect power" zone — the reference stays visible
     ctx.strokeStyle = "rgba(123,241,168,0.8)";
     ctx.lineWidth = 1;
     ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
@@ -774,7 +860,7 @@
     text("SCORE " + pad(state.score), 4, 10, f, "#ffd166", { align: "left" });
     text("HI " + pad(state.hi), iw / 2, 10, f, "#7bf1ff");
     text("STAGE " + pad2(state.stage), iw - 4, 10, f, "#fff", { align: "right" });
-    text("КОРЗИН " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
+    text("BASKETS " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
     for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives);
     const hy = 16 + 12 * S + 10;
     if (state.onFire) text("ON FIRE x2", 4, hy, f, "#ff5147", { align: "left" });
@@ -803,7 +889,7 @@
     state.parts = state.parts.filter((p) => p.t < p.life);
   }
 
-  /* ---------- сцены ---------- */
+  /* ---------- scenes ---------- */
   const blink = (hz = 2) => Math.floor(state.t * hz) % 2 === 0;
 
   function drawTitle() {
@@ -811,41 +897,41 @@
     const cx = iw / 2;
     text("HI-SCORE " + pad(state.hi), cx, 16, 7, "#7bf1ff");
     const big = Math.min(iw * 0.1, 24);
-    text("B-BALL", cx, ih * 0.26, big, "#ffd166", { shadow: "#d81f1a" });
-    text("FUNNY", cx, ih * 0.26 + big * 1.4, big, "#7bf1ff", { shadow: "#1d4ed8" });
+    text("B-BALL", cx, ih * 0.26, big, "#ffd166", { shadow: "#d81f1a", font: FONT_DISPLAY });
+    text("FUNNY", cx, ih * 0.26 + big * 1.4, big, "#7bf1ff", { shadow: "#1d4ed8", font: FONT_DISPLAY });
     drawBall(cx, ih * 0.5, Math.min(iw, ih) * 0.055, state.t * 1.5, false);
     if (blink()) text("PUSH START BUTTON", cx, ih * 0.68, 8, "#fff");
-    text("МЫШЬ/ПАЛЕЦ - ПРИЦЕЛ", cx, ih * 0.78, 6, "#8a8a99");
-    text("ЗАЖМИ - ЗАРЯД, ОТПУСТИ - БРОСОК", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
-    text("3 SWISH ПОДРЯД = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
+    text("MOUSE / FINGER TO AIM", cx, ih * 0.78, 6, "#8a8a99");
+    text("HOLD TO CHARGE, RELEASE TO SHOOT", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
+    text("3 SWISHES IN A ROW = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
     text("© 1987 B-BALL COIN-OP", cx, ih * 0.94, 6, "#8a8a99");
   }
 
   function drawIntro() {
     drawBg();
     const cx = iw / 2;
-    text("STAGE " + pad2(state.stage), cx, ih * 0.4, Math.min(iw * 0.09, 20), "#ffd166", { shadow: "#d81f1a" });
+    text("STAGE " + pad2(state.stage), cx, ih * 0.4, Math.min(iw * 0.09, 20), "#ffd166", { shadow: "#d81f1a", font: FONT_DISPLAY });
     text(STAGE_NAMES[(state.stage - 1) % STAGE_NAMES.length], cx, ih * 0.52, 7, "#fff");
-    text("КОРЗИН: " + needFor(state.stage), cx, ih * 0.62, 7, "#7bf1a8");
-    if (state.stage >= 2) text("КОЛЬЦО ДВИГАЕТСЯ!", cx, ih * 0.7, 6, "#ff5147");
-    if (state.stage >= 4) text("БЫСТРЕЕ И ДАЛЬШЕ!", cx, ih * 0.7 + 12 * S, 6, "#ff9d2e");
+    text("BASKETS: " + needFor(state.stage), cx, ih * 0.62, 7, "#7bf1a8");
+    if (state.stage >= 2) text("THE HOOP IS MOVING!", cx, ih * 0.7, 6, "#ff5147");
+    if (state.stage >= 4) text("FASTER AND FARTHER!", cx, ih * 0.7 + 12 * S, 6, "#ff9d2e");
   }
 
   function drawClear() {
     drawBg();
     const cx = iw / 2;
-    text("STAGE CLEAR!", cx, ih * 0.36, Math.min(iw * 0.08, 16), "#7bf1a8", { shadow: "#0a3a20" });
-    text("БОНУС " + state.lastBonus, cx, ih * 0.5, 10, "#ffd166");
+    text("STAGE CLEAR!", cx, ih * 0.36, Math.min(iw * 0.08, 16), "#7bf1a8", { shadow: "#0a3a20", font: FONT_DISPLAY });
+    text("BONUS " + state.lastBonus, cx, ih * 0.5, 10, "#ffd166");
     for (let i = 0; i < 3; i++) drawHeart(cx - 3 * 18 * S + i * 18 * S + (18 * S - 14 * S) / 2, ih * 0.6, i < state.lives);
-    if (state.lifeGained) text("+1 ЖИЗНЬ", cx, ih * 0.6 + 16 * S, 7, "#7bf1a8");
+    if (state.lifeGained) text("+1 LIFE", cx, ih * 0.6 + 16 * S, 7, "#7bf1a8");
     text("SCORE " + pad(state.score), cx, ih * 0.72, 7, "#fff");
   }
 
   function drawOver() {
     drawBg();
     const cx = iw / 2;
-    text("GAME OVER", cx, ih * 0.38, Math.min(iw * 0.1, 22), "#ff5147", { shadow: "#5f0806" });
-    if (state.newHi && blink(3)) text("НОВЫЙ РЕКОРД!", cx, ih * 0.52, 9, "#ffd166");
+    text("GAME OVER", cx, ih * 0.38, Math.min(iw * 0.1, 22), "#ff5147", { shadow: "#5f0806", font: FONT_DISPLAY });
+    if (state.newHi && blink(3)) text("NEW HI-SCORE!", cx, ih * 0.52, 9, "#ffd166");
     text("SCORE " + pad(state.score), cx, ih * 0.64, 9, "#fff");
     text("HI " + pad(state.hi), cx, ih * 0.64 + 16 * S, 7, "#7bf1ff");
   }
@@ -858,15 +944,15 @@
       state.contShown = n;
       if (n > 0) sfx.tick();
     }
-    text("CONTINUE?", cx, ih * 0.28, Math.min(iw * 0.09, 16), "#fff", { shadow: "#d81f1a" });
+    text("CONTINUE?", cx, ih * 0.28, Math.min(iw * 0.09, 16), "#fff", { shadow: "#d81f1a", font: FONT_DISPLAY });
     text(String(n), cx, ih * 0.55, Math.min(iw * 0.2, 40), "#ffd166", { shadow: "#d81f1a" });
-    if (blink()) text("НАЖМИ, ЧТОБЫ ПРОДОЛЖИТЬ", cx, ih * 0.74, 7, "#7bf1a8");
+    if (blink()) text("TAP TO CONTINUE", cx, ih * 0.74, 7, "#7bf1a8");
     text("SCORE " + pad(state.score), cx, ih * 0.82, 7, "#fff");
     text("CONTINUE x " + state.continues, cx, ih * 0.9, 6, "#8a8a99");
   }
 
   function drawPlay(g, dt) {
-    drawBg(); // очищаем кадр: иначе мяч и попапы оставляют «шлейф»
+    drawBg(); // clear the frame, otherwise the ball and popups leave a ghost trail
     drawCourt(g);
     drawHoop(g);
     drawPlayer(g);
@@ -882,24 +968,24 @@
     drawPlayHUD(g);
   }
 
-  /* ---------- детерминированный игровой цикл ---------- */
+  /* ---------- deterministic game loop ---------- */
   function update(fdt) {
     if (state.scene === "play") {
-      // движение кольца — растёт по стадиям: скорость, амплитуда, оба измерения
+      // hoop motion scales with the stage: speed and amplitude on both axes
       state.hoopPhase += fdt * (0.9 + 0.22 * state.stage);
       const ax = state.stage >= 2 ? Math.min((6 + 3 * state.stage) * S, 26 * S) : 0;
       const base = rimYBase();
-      // вверх амплитуду держит щит, вниз — пол с сеткой; берём ход по факту места
+      // the board caps upward travel, the floor caps the downward one
       const grow = (8 + 3 * state.stage) * S;
       const ampUp = state.stage >= 3 ? clamp(grow, 0, Math.min(34 * S, base - 52 * S - 6)) : 0;
-      const ampDown = state.stage >= 3 ? clamp(grow, 0, Math.min(34 * S, ih * 0.87 - base - 66 * S)) : 0;
-      // dx влево (щит не вылезет), dy — вниз/вверх с разными пределами
+      const ampDown = state.stage >= 3 ? clamp(grow, 0, Math.min(34 * S, ih * GROUND - base - 64 * S)) : 0;
+      // dx only to the left (the board stays on screen), dy up/down with separate limits
       state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax;
       const swing = Math.sin(state.hoopPhase);
       state.hoopOff.dy = swing >= 0 ? swing * ampDown : swing * ampUp;
 
       if (state.aim.down && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
-        // заряд копится только когда палец/курсор замер: прицеливание не «съедает» мощность
+        // power grows only after the finger/cursor settles: aiming does not eat the charge
         state.aim.power = Math.min(1, state.aim.power + fdt / 0.75);
       }
       if (state.ball) stepBall(state.ball, fdt);

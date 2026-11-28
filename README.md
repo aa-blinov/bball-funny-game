@@ -1,26 +1,32 @@
-# B-BALL FUNNY — олдскульная консольная игра
+# B-BALL FUNNY — old-school arcade basketball
 
-Пиксельная баскетбольная игра в духе приставок и аркадных автоматов 80-х: CRT-экран со сканлайнами, неоновая вывеска, чиптюн-музыка и полный набор сцен — TITLE → STAGE N → PLAY → STAGE CLEAR → GAME OVER → CONTINUE с отсчётом 9…0.
+A pixel basketball arcade cabinet in the spirit of 80s consoles and coin-ops: CRT screen with scanlines, neon marquee, chiptune soundtrack and the full scene flow — TITLE → STAGE N → PLAY → STAGE CLEAR → GAME OVER → CONTINUE with a 9…0 countdown.
 
-## Правила
+## How to play
 
-- Прицел — мышь или палец; зажми — шкала POWER; отпусти — бросок
-- Жизни: промах = −1 жизнь; жизни кончились → CONTINUE (счёт сохраняется)
-- **ON FIRE**: 3 swish подряд — мяч горит, очки ×2
-- Очки: корзина 100, swish 300 (ON FIRE ×2), бонус за стадию 500 + 100×жизнь
-- Стадии растут по всем осям: кольцо качается чаще и шире (с 2-й — в стороны, с 3-й — вверх-вниз), игрок с каждой стадией отходит дальше, корзин для прохождения всё больше (3 → 3 → 4 → 4 → 5…)
-- Рекорд хранится в localStorage; кнопки: звук, музыка, сброс
+- Aim with mouse or finger; hold to charge the POWER bar, release to shoot
+- Miss = −1 life; out of lives → CONTINUE (score is kept)
+- **ON FIRE**: 3 swishes in a row — the ball catches fire and scoring is x2
+- Points: basket 100, swish 300 (ON FIRE x2), stage bonus 500 + 100 per life left
+- Stages scale up: the hoop swings wider and faster (sideways from stage 2, vertically from stage 3), the shooter steps farther back and more baskets are required (3 → 3 → 4 → 4 → 5…)
+- Hi-score is stored in localStorage; buttons: sound, music, reset
 
-## Играть
+## Play
 
-GitHub Pages: **https://aa-blinov.github.io/bball-funny-game/** — телефон и ПК.
+GitHub Pages: **https://aa-blinov.github.io/bball-funny-game/** — phone and desktop.
 
-## Локально
+## Local
 
-Открой `index.html` в браузере — сборка не нужна.
+Open `index.html` in a browser — no build step.
 
-## Файлы
+## Files
 
-- `index.html` — корпус автомата, экран, кнопки
-- `style.css` — пиксельный UI, сканлайны, неон, иконки HUD (SVG на сетке 12×12)
-- `game.js` — сцены, стадии, жизни, ON FIRE, физика мяча, движущееся кольцо, чиптюн-секвенсор (WebAudio)
+- `index.html` — cabinet shell, screen, HUD buttons with pixel icons
+- `style.css` — pixel UI, scanlines, neon, SVG icons on a 12×12 grid
+- `game.js` — scenes, stages, lives, ON FIRE, ball physics, moving hoop, perspective parquet with court markings, chiptune sequencer (WebAudio)
+
+## Tech notes
+
+- Canvas is low-res and scaled up with `image-rendering: pixelated`, so every shape stays a fat pixel
+- Physics runs on a fixed 1/120 s step, so the shot is identical on any refresh rate
+- Two fonts: *Press Start 2P* for marquee and big titles, *Silkscreen* for in-game text with auto-shrink to the screen width

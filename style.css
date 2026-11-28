@@ -1,5 +1,11 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+:root {
+  /* два шрифта: крупный аркадный и мелкий читаемый пиксельный */
+  --font-display: "Press Start 2P", monospace;
+  --font-ui: "Silkscreen", "Press Start 2P", monospace;
+}
+
 html, body {
   height: 100%;
   overflow: hidden;
@@ -7,7 +13,7 @@ html, body {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
-  font-family: "Press Start 2P", monospace;
+  font-family: var(--font-ui);
   color: #f2f2f5;
 }
 
@@ -61,6 +67,7 @@ body {
   flex: 0 0 auto;
 }
 .marquee h1 {
+  font-family: var(--font-display);
   font-size: clamp(13px, 4.6vw, 30px);
   color: #ffd166;
   text-shadow:
@@ -72,7 +79,10 @@ body {
 }
 .marquee .coin {
   margin-top: 8px;
-  font-size: clamp(6px, 1.8vw, 9px);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: clamp(7px, 2vw, 11px);
+  letter-spacing: 1px;
   color: #7bf1a8;
   text-shadow: 0 0 10px rgba(123, 241, 168, 0.8);
   animation: blink 1s steps(2, start) infinite;
@@ -188,6 +198,7 @@ body {
 .pbtn.red { background: radial-gradient(circle at 35% 30%, #ff7a6e, #e0332b 60%, #8f1410); }
 .pbtn.yellow { background: radial-gradient(circle at 35% 30%, #ffe89a, #f5c542 60%, #a87e14); }
 .deck .label {
+  font-family: var(--font-ui);
   font-size: clamp(6px, 1.7vw, 8px);
   color: #8a8a99;
   text-align: center;

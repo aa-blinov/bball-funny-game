@@ -12,6 +12,7 @@
   let iw = 320, ih = 240, P = 4, S = 1;
   let stars = [];
   function resize() {
+    const oldIw = iw, oldIh = ih;
     const cw = wrap.clientWidth || window.innerWidth;
     const ch = wrap.clientHeight || window.innerHeight;
     P = Math.max(2, Math.round(Math.min(cw, ch) / 230));
@@ -20,9 +21,9 @@
     canvas.width = iw;
     canvas.height = ih;
     ctx.imageSmoothingEnabled = false;
-    // масштаб от ВЫСОТЫ площадки: на широких экранах игрок меньше,
-    // кольцо выше руки — дуги помещаются под потолок
-    S = Math.max(0.55, Math.min(1.3, ih / 260));
+    // масштаб от высоты, с потолком 1.05: игрок меньше — над кольцом
+    // остаётся воздух для вертикального качания
+    S = Math.max(0.55, Math.min(1.05, ih / 260));
     stars = [];
     const n = Math.round((iw * ih) / 700);
     const cols = ["#33334d", "#4d4d6e", "#6e3344", "#c9c9d2"];
@@ -34,9 +35,16 @@
         s: Math.random() < 0.85 ? 1 : 2,
       });
     }
-    // ресайз в бою: мяч на старой траектории превратился бы в незаслуженный промах
+    // ресайз в бою: непопавший мяч переносим в новые координаты (бросок не отменяем и не штрафуем)
     try {
-      if (state.scene === "play" && state.ball && !state.ball.scored) state.ball = null;
+      if (state.scene === "play" && state.ball) {
+        const b = state.ball;
+        if (b.scored) state.ball = null;
+        else if (oldIw > 0 && oldIh > 0) {
+          b.x = (b.x / oldIw) * iw;
+          b.y = (b.y / oldIh) * ih;
+        }
+      }
     } catch (_) {}
   }
   resize();
@@ -74,7 +82,7 @@
 
   function geom() {
     const m = Math.min(iw, ih);
-    const rimR = clamp(m * 0.078, 13, 34);
+    const rimR = clamp(m * 0.084, 13, 34);
     const boardW = Math.max(12, 26 * S);
     const hoopBaseX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
@@ -723,7 +731,7 @@
 
   function drawTrajectory() {
     if (state.scene !== "play" || !state.aim.down) return;
-    const tutorial = state.stage === 1 && state.baskets === 0;
+    const tutorial = state.stage === 1 && state.baskets < 2;
     if (tutorial) {
       // зелёная «идеальная» дуга — обучение на первом броске
       simulateArc(perfectSpeed(state.aim.ang), 8, "rgba(123,241,168,0.6)");
@@ -877,7 +885,7 @@
       const ax = state.stage >= 2 ? Math.min((6 + state.stage * 2) * S, 20 * S) : 0;
       const base = rimYBase();
       const ampY = state.stage >= 3
-        ? clamp((8 + state.stage * 2) * S, 0, Math.min(30 * S, base - 62 * S - 8))
+        ? clamp((8 + state.stage * 2) * S, 0, Math.min(30 * S, base - 52 * S - 6))
         : 0;
       state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax; // уходит влево — щит не вылезет
       state.hoopOff.dy = Math.sin(state.hoopPhase) * ampY;

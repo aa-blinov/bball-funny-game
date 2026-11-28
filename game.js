@@ -61,13 +61,17 @@
 
   function geom() {
     const m = Math.min(iw, ih);
+    const rimR = clamp(m * 0.062, 11, 30);
+    const boardW = Math.max(12, 26 * S);
+    const hoopX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
       groundY: ih * 0.87,
       px: Math.max(iw * 0.17, 34 * S + 10),
-      hoopX: iw * 0.8,
+      hoopX,
       rimY: ih * 0.27,
-      rimR: clamp(m * 0.062, 11, 30),
+      rimR,
       ballR: clamp(m * 0.033, 6, 14),
+      boardW,
     };
   }
 
@@ -238,9 +242,9 @@
 
     // щит
     const boardX = g.hoopX + g.rimR + 2;
-    const boardW = Math.max(4, 8 * S);
-    const boardTop = g.rimY - 110 * S;
-    const boardBot = g.rimY + 5;
+    const boardW = g.boardW;
+    const boardTop = g.rimY - 52 * S;
+    const boardBot = g.rimY + 10 * S;
     if (b.vx > 0 && b.x + b.r > boardX && b.x - b.r < boardX + boardW && b.y > boardTop && b.y < boardBot) {
       b.x = boardX - b.r;
       b.vx = -Math.abs(b.vx) * 0.55;
@@ -352,14 +356,18 @@
   }
 
   function drawBackground(g) {
-    px(0, 0, iw, ih, "#0d0a12");
-    px(0, 0, iw, ih * 0.55, "#171226");
-    // "прожектор" ступенчатыми полосами
-    for (let i = 0; i < 5; i++) {
-      const t = i / 5;
-      ctx.fillStyle = `rgba(216,31,26,${0.16 * (1 - t)})`;
+    const grad = ctx.createLinearGradient(0, 0, 0, ih);
+    grad.addColorStop(0, "#181230");
+    grad.addColorStop(0.55, "#0d0a12");
+    grad.addColorStop(1, "#0a0708");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, iw, ih);
+    // прожектор за кольцом
+    for (let i = 0; i < 4; i++) {
+      const t = i / 4;
+      ctx.fillStyle = `rgba(216,31,26,${0.10 * (1 - t)})`;
       ctx.beginPath();
-      ctx.arc(g.hoopX, g.rimY - 30 * S, (0.24 - t * 0.1) * Math.min(iw, ih), 0, Math.PI * 2);
+      ctx.arc(g.hoopX, g.rimY - 20 * S, (0.30 - t * 0.07) * Math.min(iw, ih), 0, Math.PI * 2);
       ctx.fill();
     }
     for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
@@ -367,30 +375,40 @@
     // пол: линия + дизеринг
     px(0, g.groundY, iw, 3, "rgba(255,255,255,0.14)");
     for (let x = 0; x < iw; x += 4) px(x, g.groundY + 4, 2, 1, "rgba(255,255,255,0.06)");
-    // разметка
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    // разметка площадки
+    const m = Math.min(iw, ih);
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, Math.min(iw, ih) * 0.16, Math.PI, 0); ctx.stroke();
-    ctx.strokeStyle = "rgba(216,31,26,0.4)";
-    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, Math.min(iw, ih) * 0.3, Math.PI, 0); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, m * 0.16, Math.PI, 0); ctx.stroke(); // центральный круг
+    ctx.strokeStyle = "rgba(216,31,26,0.45)";
+    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, m * 0.26, Math.PI, 0); ctx.stroke(); // трёхочковая дуга
+    const kw = 24 * S; // "краска" под кольцом
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.beginPath();
+    ctx.moveTo(g.hoopX - kw, g.groundY); ctx.lineTo(g.hoopX - kw, g.rimY + 34 * S);
+    ctx.moveTo(g.hoopX + kw, g.groundY); ctx.lineTo(g.hoopX + kw, g.rimY + 34 * S);
+    ctx.arc(g.hoopX, g.rimY + 34 * S, kw, Math.PI, 0);
+    ctx.stroke();
   }
 
   function drawHoop(g) {
     // стойка
-    px(g.hoopX + g.rimR + 2 + Math.max(4, 8 * S) / 2 - 2 * S, g.rimY - 110 * S, 4 * S, g.groundY - (g.rimY - 110 * S), "#3a3a4d");
-    // щит
     const boardX = g.hoopX + g.rimR + 2;
-    const boardW = Math.max(4, 8 * S);
-    const boardTop = g.rimY - 110 * S;
-    const boardH = 110 * S;
+    const boardW = g.boardW;
+    const boardH = 62 * S;
+    const boardTop = g.rimY - 52 * S;
+    px(boardX + boardW / 2 - 2 * S, boardTop + boardH, 4 * S, g.groundY - (boardTop + boardH), "#3a3a4d");
+    // щит
     px(boardX, boardTop, boardW, boardH, "#e8e8f0");
-    px(boardX, boardTop, boardW, 2, "#d81f1a");
-    px(boardX, boardTop + boardH - 2, boardW, 2, "#d81f1a");
-    // квадрат-мишень
-    const ts = 22 * S;
-    ctx.strokeStyle = "#d81f1a";
+    ctx.strokeStyle = "#c9c9d2";
     ctx.lineWidth = 2;
-    ctx.strokeRect(boardX - ts - 3 * S, g.rimY - ts - 3 * S, ts, ts);
+    ctx.strokeRect(boardX, boardTop, boardW, boardH);
+    ctx.strokeStyle = "#d81f1a";
+    ctx.strokeRect(boardX + 2, boardTop + 2, boardW - 4, boardH - 4);
+    // квадрат-мишень на щите
+    const ts = Math.min(16 * S, boardW - 6);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boardX + boardW / 2 - ts / 2, g.rimY - ts - 4 * S, ts, ts);
 
     // сетка
     const sag = state.netT * 12 * S;

@@ -6,6 +6,7 @@
   const wrap = document.getElementById("screenWrap");
   const muteBtn = document.getElementById("muteBtn");
   const musicBtn = document.getElementById("musicBtn");
+  const hintBtn = document.getElementById("hintBtn");
   const restartBtn = document.getElementById("restartBtn");
 
   /* ---------- pixel rendering ---------- */
@@ -63,6 +64,7 @@
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
+  const HINTS_KEY = "bball-funny-hints";
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const pad = (n, l = 6) => String(n).padStart(l, "0");
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -120,6 +122,7 @@
     hoopPhase: 0, hoopOff: { dx: 0, dy: 0 },
     muted: localStorage.getItem(MUTE_KEY) === "1",
     musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
+    hints: localStorage.getItem(HINTS_KEY) !== "0",   // trajectory preview + perfect power zone
   };
   // button state is drawn by pixel icons (CSS class .off), no emoji
   function syncIconButtons() {
@@ -127,6 +130,8 @@
     muteBtn.setAttribute("aria-pressed", String(!state.muted));
     musicBtn.classList.toggle("off", !state.musicOn);
     musicBtn.setAttribute("aria-pressed", String(state.musicOn));
+    hintBtn.classList.toggle("off", !state.hints);
+    hintBtn.setAttribute("aria-pressed", String(state.hints));
   }
   syncIconButtons();
 
@@ -569,6 +574,15 @@
     localStorage.setItem(MUSIC_KEY, state.musicOn ? "1" : "0");
     syncIconButtons();
   });
+  function toggleHints() {
+    state.hints = !state.hints;
+    localStorage.setItem(HINTS_KEY, state.hints ? "1" : "0");
+    syncIconButtons();
+  }
+  hintBtn.addEventListener("click", toggleHints);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "h" || e.key === "H") toggleHints();
+  });
 
   /* ---------- drawing ---------- */
   function px(x, y, w, h, c) {
@@ -838,7 +852,7 @@
   }
 
   function drawTrajectory() {
-    if (state.scene !== "play" || !state.aim.down) return;
+    if (state.scene !== "play" || !state.aim.down || !state.hints) return;
     const tutorial = state.stage === 1 && state.baskets < 2;
     if (tutorial) {
       // green "perfect" arc — tutorial on the first shot
@@ -858,10 +872,12 @@
       const on = i < filled;
       px(x0 + i * cw, y0, cw - 1, ch, !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147");
     }
-    // green "perfect power" zone — the reference stays visible
-    ctx.strokeStyle = "rgba(123,241,168,0.8)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
+    // green "perfect power" zone — only while hints are on
+    if (state.hints) {
+      ctx.strokeStyle = "rgba(123,241,168,0.8)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
+    }
   }
 
   function drawHeart(x, y, filled) {
@@ -923,6 +939,7 @@
     text("MOUSE / FINGER TO AIM", cx, ih * 0.78, 6, "#8a8a99");
     text("HOLD TO CHARGE, RELEASE TO SHOOT", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
     text("3 SWISHES IN A ROW = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
+    text("H / EYE ICON: SHOT HINTS ON-OFF", cx, ih * 0.87, 5, "#8a8a99");
     text("© 1987 B-BALL COIN-OP", cx, ih * 0.94, 6, "#8a8a99");
   }
 

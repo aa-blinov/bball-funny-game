@@ -145,7 +145,7 @@ body {
   right: 10px;
   bottom: calc(10px + env(safe-area-inset-bottom));
   display: flex;
-  gap: 8px;
+  gap: 7px;
   z-index: 6;
 }
 .icon-btn {
@@ -208,5 +208,7 @@ body {
 }
 @media (max-width: 480px) {
   .deck .copy { display: none; }
-  .icon-btn { width: 34px; height: 34px; font-size: 13px; opacity: 0.8; }
+  .hud-buttons { gap: 5px; }
+  .icon-btn { width: 30px; height: 30px; opacity: 0.85; }
+  .icon-btn .ico { width: 19px; height: 19px; }
 }

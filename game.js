@@ -115,10 +115,14 @@
     muted: localStorage.getItem(MUTE_KEY) === "1",
     musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
   };
-  muteBtn.textContent = state.muted ? "🔇" : "🔊";
-  muteBtn.classList.toggle("off", state.muted);
-  musicBtn.textContent = state.musicOn ? "♪" : "♪̶";
-  musicBtn.classList.toggle("off", !state.musicOn);
+  // состояние кнопок — пиксельными иконками (CSS-класс .off), без эмодзи
+  function syncIconButtons() {
+    muteBtn.classList.toggle("off", state.muted);
+    muteBtn.setAttribute("aria-pressed", String(!state.muted));
+    musicBtn.classList.toggle("off", !state.musicOn);
+    musicBtn.setAttribute("aria-pressed", String(state.musicOn));
+  }
+  syncIconButtons();
 
   function hand() {
     const g = geom();
@@ -551,15 +555,13 @@
     ensureAudio();
     state.muted = !state.muted;
     localStorage.setItem(MUTE_KEY, state.muted ? "1" : "0");
-    muteBtn.textContent = state.muted ? "🔇" : "🔊";
-    muteBtn.classList.toggle("off", state.muted);
+    syncIconButtons();
   });
   musicBtn.addEventListener("click", () => {
     ensureAudio();
     state.musicOn = !state.musicOn;
     localStorage.setItem(MUSIC_KEY, state.musicOn ? "1" : "0");
-    musicBtn.textContent = state.musicOn ? "♪" : "♪̶";
-    musicBtn.classList.toggle("off", !state.musicOn);
+    syncIconButtons();
   });
 
   /* ---------- отрисовка ---------- */

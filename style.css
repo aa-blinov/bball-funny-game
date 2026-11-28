@@ -140,16 +140,33 @@ body {
 }
 .icon-btn {
   width: 40px; height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: 3px solid #fff;
   border-radius: 0;
   box-shadow: 3px 3px 0 #000;
   background: #000;
   color: #fff;
-  font-size: 15px;
+  line-height: 0;
   cursor: pointer;
+  transition: none;
 }
-.icon-btn.off { color: #666; border-color: #666; }
+/* пиксельные иконки: общая сетка 12×12, без сглаживания */
+.icon-btn .ico { width: 22px; height: 22px; display: block; overflow: visible; }
+.icon-btn .ico .pix { fill: currentColor; }
+/* состояние рисуем пикселями: ON-группа и OFF-группа */
+.icon-btn .ico-off { display: none; }
+.icon-btn.off .ico-on { display: none; }
+.icon-btn.off .ico-off { display: block; }
+.icon-btn.off { color: #6b6b7a; border-color: #6b6b7a; background: #05050a; }
+.icon-btn:hover { color: #ffd166; border-color: #ffd166; box-shadow: 3px 3px 0 #000, 0 0 12px rgba(255, 209, 102, 0.5); }
+.icon-btn.off:hover { color: #9aa0b5; border-color: #9aa0b5; }
+.icon-btn:focus-visible { outline: 3px solid #7bf1a8; outline-offset: 2px; }
 .icon-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
+/* пиксельная звезда в вывеске */
+.ico-star { width: 9px; height: 9px; display: inline-block; vertical-align: -1px; }
+.ico-star .pix { fill: currentColor; }
 
 /* ---------- панель управления (декор) ---------- */
 .deck {

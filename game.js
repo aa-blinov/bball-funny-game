@@ -607,96 +607,89 @@
     for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
   }
 
-  // markings lie on the parquet: the floor is in perspective, lines share its plane
+  // The floor is a perspective band; every marking is measured from the hoop
+  // so the key, the free-throw circle and the arc sit where the basket is.
   function drawCourt(g) {
     const top = g.groundY;
-    const band = Math.max(12, ih - top);            // how much of the screen the floor takes
-    const dep = (d) => top + band * d;              // 0 — far edge, 1 — front edge
-    const wid = (d) => 1 + 0.55 * d;                // wider closer to the viewer
+    const band = Math.max(12, ih - top);          // visible floor height
+    const dep = (d) => top + band * d;            // 0 = horizon, 1 = front edge
+    const persp = (d) => 1 + 0.5 * d;             // widths grow toward the viewer
+    const vpx = iw * 0.5;                         // vanishing point on the horizon
+    const hx = g.hoopX;                           // basket line: anchor for markings
 
-    // parquet
+    // --- parquet
     const grad = ctx.createLinearGradient(0, top, 0, ih);
-    grad.addColorStop(0, "#5a3527");
-    grad.addColorStop(0.45, "#41251d");
-    grad.addColorStop(1, "#2b181b");
+    grad.addColorStop(0, "#4e2e23");
+    grad.addColorStop(0.45, "#3a2119");
+    grad.addColorStop(1, "#241318");
     ctx.fillStyle = grad;
     ctx.fillRect(0, top, iw, band);
 
-    // planks: seams get denser towards the far edge (perspective)
-    for (let k = 1; k <= 6; k++) {
-      const d = Math.pow(k / 6, 1.6);
-      px(0, dep(d), iw, 1, "rgba(20,8,10,0.45)");
-      px(0, dep(d) + 1, iw, 1, "rgba(255,235,220,0.13)");
+    // plank rows: seams get denser towards the horizon
+    for (let k = 1; k <= 7; k++) {
+      const d = Math.pow(k / 7, 1.75);
+      px(0, dep(d), iw, 1, "rgba(16,7,9,0.5)");
+      px(0, dep(d) + 1, iw, 1, "rgba(255,232,214,0.10)");
     }
-    // varnish highlights
-    for (let k = 0; k < 9; k++) {
-      const d = 0.12 + 0.09 * k;
-      const w = (7 + ((k * 29) % 14)) * S;
-      const x = ((k * 61) % Math.max(1, Math.round(iw))) - 8;
-      px(x, dep(d), w, 1, "rgba(255,235,220,0.07)");
+    // plank ends: seams run into the vanishing point (this is what sells the plane)
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(16,7,9,0.32)";
+    for (let i = -4; i <= 4; i++) {
+      const xb = vpx + i * (iw / 4.2);
+      ctx.beginPath();
+      ctx.moveTo(vpx + (xb - vpx) * 0.06, dep(0.02));
+      ctx.lineTo(xb, ih);
+      ctx.stroke();
     }
 
-    // far edge of the floor
-    px(0, top - 1, iw, 2, "rgba(255,245,235,0.34)");
-    px(0, top + 1, iw, 1, "rgba(0,0,0,0.45)");
+    // horizon edge of the floor
+    px(0, top - 1, iw, 2, "rgba(255,246,232,0.30)");
+    px(0, top + 1, iw, 1, "rgba(0,0,0,0.5)");
 
-    const line = Math.max(1.6, 2.2 * S);
-    const rx3 = Math.max(22 * S, g.hoopX - iw * 0.06);
+    const lw = Math.max(1.5, 2 * S);
 
-    // the paint — a floor-plane trapezoid: narrow at the board, wide towards the viewer
-    const dA = 0.08, dB = 0.58;
-    const laneFar = 13 * S * wid(dA), laneNear = 25 * S * wid(dB);
-    const lx = g.hoopX - rx3 * 0.62;
+    // --- the key (paint): from the baseline into the depth, centred on the basket
+    const dFar = 0.08, dNear = 0.66;
+    const keyFar = 19 * S * persp(dFar);
+    const keyNear = 30 * S * persp(dNear);
     ctx.beginPath();
-    ctx.moveTo(lx - laneFar, dep(dA));
-    ctx.lineTo(lx + laneFar, dep(dA));
-    ctx.lineTo(lx + laneNear, dep(dB));
-    ctx.lineTo(lx - laneNear, dep(dB));
+    ctx.moveTo(hx - keyFar, dep(dFar));
+    ctx.lineTo(hx + keyFar, dep(dFar));
+    ctx.lineTo(hx + keyNear, dep(dNear));
+    ctx.lineTo(hx - keyNear, dep(dNear));
     ctx.closePath();
-    ctx.fillStyle = "rgba(216,31,26,0.26)";
+    ctx.fillStyle = "rgba(216,31,26,0.24)";
     ctx.fill();
-    ctx.lineWidth = line;
-    ctx.strokeStyle = "rgba(255,245,235,0.42)";
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = "rgba(255,246,232,0.34)";
     ctx.stroke();
 
-    // three-point arc — an ellipse lying on the floor
-    ctx.lineWidth = line;
-    ctx.strokeStyle = "rgba(255,96,82,0.95)";
+    // --- free-throw circle right in front of the key
+    ctx.lineWidth = Math.max(1.3, 1.7 * S);
+    ctx.strokeStyle = "rgba(255,246,232,0.28)";
     ctx.beginPath();
-    ctx.lineWidth = Math.max(2, 2.6 * S);
-    ctx.ellipse(g.hoopX, top + 1, rx3, band * 0.84, 0, 0, Math.PI);
+    ctx.ellipse(hx, dep(dNear), keyNear * 0.92, Math.max(2, band * 0.085), 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // free-throw line across the floor with its circle
-    const ftY = dep(0.42);
-    ctx.strokeStyle = "rgba(255,245,235,0.34)";
-    ctx.lineWidth = Math.max(1.4, 1.8 * S);
+    // --- three-point arc wrapping around the basket
+    const rx3 = Math.max(28 * S, hx - g.px + 30 * S);
+    ctx.lineWidth = Math.max(2, 2.4 * S);
+    ctx.strokeStyle = "rgba(255,96,82,0.8)";
     ctx.beginPath();
-    ctx.moveTo(0, ftY);
-    ctx.lineTo(g.hoopX + g.rimR * 0.5, ftY);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(lx, ftY, Math.max(6, 12 * S * wid(0.42)), Math.max(2, 4 * S), 0, 0, Math.PI * 2);
+    ctx.ellipse(hx, top + 2, rx3, band * 0.66, 0, 0, Math.PI);
     ctx.stroke();
 
-    // centre circle at the left edge
-    ctx.strokeStyle = "rgba(255,245,235,0.3)";
-    ctx.beginPath();
-    ctx.ellipse(4 * S, dep(0.46), Math.max(5, 11 * S), Math.max(2, 4 * S), 0, -Math.PI / 2, Math.PI / 2);
-    ctx.stroke();
-    px(3 * S, dep(0.06), Math.max(1, 1.5 * S), band * 0.82, "rgba(255,255,255,0.12)");
-
-    // baseline under the hoop runs into the depth
-    px(g.hoopX + g.rimR * 0.5, top, Math.max(1, 2 * S), band * 0.34, "rgba(255,255,255,0.16)");
+    // --- baseline running into the depth under the board
+    px(hx + g.rimR * 0.75, top + 2, Math.max(1, 1.6 * S), band * 0.5, "rgba(255,246,232,0.18)");
 
     // shadows on the parquet
-    ctx.fillStyle = "rgba(0,0,0,0.38)";
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
     ctx.beginPath(); ctx.ellipse(g.px, top + 3 * S, 13 * S, 4 * S, 0, 0, Math.PI * 2); ctx.fill();
     for (let i = 0; i < 3; i++) {
       const t = i / 3;
-      ctx.fillStyle = `rgba(216,31,26,${0.10 * (1 - t)})`;
+      ctx.fillStyle = `rgba(216,31,26,${0.09 * (1 - t)})`;
       ctx.beginPath();
-      ctx.ellipse(g.hoopX, dep(0.3), (0.20 - t * 0.05) * iw, (0.12 - t * 0.03) * band, 0, 0, Math.PI * 2);
+      ctx.ellipse(hx, dep(0.28), (0.16 - t * 0.04) * iw, (0.1 - t * 0.02) * band, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -717,36 +710,47 @@
     ctx.lineWidth = 2;
     ctx.strokeRect(boardX + boardW / 2 - ts / 2, g.rimY - ts - 4 * S, ts, ts);
 
+    // net: about one rim diameter deep, tapering to the rim radius / 2
     const sag = state.netT * 12 * S;
-    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    const topY = g.rimY + 3, botY = g.rimY + 30 * S + sag;
+    const botHalf = g.rimR * 0.5;
+    ctx.strokeStyle = "rgba(255,255,255,0.46)";
     ctx.lineWidth = 1;
-    const topY = g.rimY + 3, botY = g.rimY + 46 * S + sag;
     for (let i = 0; i <= 5; i++) {
       const t = i / 5;
-      const xTop = g.hoopX - g.rimR + t * g.rimR * 2;
-      const xBot = g.hoopX - g.rimR * 0.45 + t * g.rimR * 0.9;
+      const xTop = g.hoopX - g.rimR * 0.92 + t * g.rimR * 1.84;
+      const xBot = g.hoopX - botHalf + t * botHalf * 2;
       ctx.beginPath();
       ctx.moveTo(xTop, topY);
-      ctx.quadraticCurveTo((xTop + xBot) / 2, (topY + botY) / 2 + sag * 0.6, xBot, botY);
+      ctx.quadraticCurveTo((xTop + xBot) / 2, (topY + botY) / 2 + sag * 0.5, xBot, botY);
       ctx.stroke();
     }
     for (let j = 1; j <= 3; j++) {
       const t = j / 4;
       const y = topY + (botY - topY) * t;
-      const half = g.rimR * (1 - t * 0.55);
+      const half = g.rimR - (g.rimR - botHalf) * t;
       ctx.beginPath();
       ctx.moveTo(g.hoopX - half, y + sag * t);
       ctx.lineTo(g.hoopX + half, y + sag * t);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = "#ff6b3d";
+    // rim: front edge plus a darker back edge, so it reads as a hoop, not a stick
+    ctx.strokeStyle = "#c94f22";
     ctx.lineWidth = Math.max(2, 4 * S);
+    ctx.beginPath();
+    ctx.moveTo(g.hoopX - g.rimR, g.rimY + 3 * S);
+    ctx.lineTo(g.hoopX + g.rimR, g.rimY + 3 * S);
+    ctx.stroke();
+    ctx.strokeStyle = "#ff7b45";
+    ctx.lineWidth = Math.max(2.5, 4.6 * S);
     ctx.beginPath();
     ctx.moveTo(g.hoopX - g.rimR, g.rimY);
     ctx.lineTo(g.hoopX + g.rimR, g.rimY);
     ctx.stroke();
-    for (const sx of [-1, 1]) px(g.hoopX + sx * g.rimR - 2, g.rimY - 2, 4, 4, "#ff6b3d");
+    // rim ends and the bracket that ties the rim to the board
+    for (const sx of [-1, 1]) px(g.hoopX + sx * g.rimR - 1.5 * S, g.rimY - 2.5 * S, 3 * S, 3 * S, "#ff7b45");
+    px(g.hoopX + g.rimR, g.rimY - 1.5 * S, g.boardW * 0.55, 3 * S, "#ff7b45");
   }
 
   function drawPlayer(g) {

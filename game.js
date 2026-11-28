@@ -3,6 +3,7 @@
 
   const canvas = document.getElementById("game");
   const ctx = canvas.getContext("2d");
+  const wrap = document.getElementById("screenWrap");
   const hudScore = document.getElementById("hudScore");
   const hudTime = document.getElementById("hudTime");
   const hudBest = document.getElementById("hudBest");
@@ -12,51 +13,76 @@
   const muteBtn = document.getElementById("muteBtn");
   const restartBtn = document.getElementById("restartBtn");
 
-  /* ---------- размеры ---------- */
-  let W = 0, H = 0, S = 1;
+  /* ---------- пиксельный рендер: низкое внутреннее разрешение, апскейл CSS ---------- */
+  let iw = 320, ih = 240, P = 4, S = 1;
+  let stars = [];
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth;
-    H = window.innerHeight;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    canvas.style.width = W + "px";
-    canvas.style.height = H + "px";
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    S = Math.max(0.6, Math.min(1.25, Math.min(W, H) / 700));
+    const cw = wrap.clientWidth || window.innerWidth;
+    const ch = wrap.clientHeight || window.innerHeight;
+    P = Math.max(2, Math.round(Math.min(cw, ch) / 230));
+    iw = Math.max(160, Math.round(cw / P));
+    ih = Math.max(160, Math.round(ch / P));
+    canvas.width = iw;
+    canvas.height = ih;
+    ctx.imageSmoothingEnabled = false;
+    S = Math.max(0.55, Math.min(1.3, Math.min(iw, ih) / 230));
+    stars = [];
+    const n = Math.round((iw * ih) / 700);
+    const cols = ["#33334d", "#4d4d6e", "#6e3344", "#c9c9d2"];
+    for (let i = 0; i < n; i++) {
+      stars.push({
+        x: (Math.random() * iw) | 0,
+        y: (Math.random() * ih * 0.75) | 0,
+        c: cols[(Math.random() * cols.length) | 0],
+        s: Math.random() < 0.85 ? 1 : 2,
+      });
+    }
   }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(wrap);
   window.addEventListener("resize", resize);
-  window.addEventListener("orientationchange", () => setTimeout(resize, 60));
+  window.addEventListener("orientationchange", () => setTimeout(resize, 80));
   resize();
 
-  /* ---------- константы/геометрия ---------- */
-  const G = 1500;               // гравитация, px/s^2
+  // перевод экранных координат (CSS px) во внутренние пиксели канваса
+  function toGame(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (iw / r.width),
+      y: (e.clientY - r.top) * (ih / r.height),
+    };
+  }
+
+  /* ---------- константы/геометрия (во внутренних пикселях) ---------- */
+  const G = 1500;
   const GAME_TIME = 60;
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   function geom() {
-    const groundY = H * 0.87;
+    const m = Math.min(iw, ih);
     return {
-      groundY,
-      px: Math.max(W * 0.17, 56 * S + 20),   // игрок
-      hoopX: W * 0.8,                          // кольцо
-      rimY: H * 0.27,
-      rimR: Math.max(17, Math.min(40, Math.min(W, H) * 0.062)),
-      ballR: Math.max(9, Math.min(20, Math.min(W, H) * 0.03)),
+      groundY: ih * 0.87,
+      px: Math.max(iw * 0.17, 34 * S + 10),
+      hoopX: iw * 0.8,
+      rimY: ih * 0.27,
+      rimR: clamp(m * 0.062, 11, 30),
+      ballR: clamp(m * 0.033, 6, 14),
     };
   }
 
   /* ---------- состояние ---------- */
   const state = {
-    mode: "ready",            // ready | playing | over
+    mode: "ready", // ready | playing | over
     score: 0,
     best: parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0,
     timeLeft: GAME_TIME,
-    ball: null,               // летящий мяч или null
-    aim: { ang: -1.0, down: false, power: 0, px: 0, py: 0 },
+    ball: null,
+    aim: { ang: -1.0, down: false, power: 0 },
     popups: [],
+    parts: [],
     netT: 0,
+    shake: 0,
     muted: localStorage.getItem(MUTE_KEY) === "1",
   };
   hudBest.textContent = state.best;
@@ -64,15 +90,11 @@
 
   function hand() {
     const g = geom();
-    const shX = g.px, shY = g.groundY - 82 * S;      // плечо
+    const shX = g.px, shY = g.groundY - 82 * S;
     const a = state.aim.ang;
-    return {
-      x: shX + Math.cos(a) * 50 * S,
-      y: shY + Math.sin(a) * 50 * S,
-    };
+    return { x: shX + Math.cos(a) * 50 * S, y: shY + Math.sin(a) * 50 * S };
   }
 
-  // идеальная скорость, чтобы при данном угле мяч прошёл через центр кольца
   function perfectSpeed(ang) {
     const g = geom();
     const h = hand();
@@ -84,7 +106,7 @@
     return Math.sqrt((G * dx * dx) / denom);
   }
 
-  /* ---------- звук (WebAudio) ---------- */
+  /* ---------- 8-битный звук ---------- */
   let AC = null;
   function ensureAudio() {
     if (!AC) {
@@ -92,13 +114,14 @@
     }
     if (AC && AC.state === "suspended") AC.resume();
   }
-  function tone(freq, dur, type = "sine", vol = 0.12, delay = 0) {
+  function tone(freq, dur, type = "square", vol = 0.1, delay = 0, slideTo = null) {
     if (state.muted || !AC) return;
     const t0 = AC.currentTime + delay;
     const o = AC.createOscillator();
     const gn = AC.createGain();
     o.type = type;
     o.frequency.setValueAtTime(freq, t0);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
     gn.gain.setValueAtTime(vol, t0);
     gn.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
     o.connect(gn).connect(AC.destination);
@@ -106,34 +129,48 @@
     o.stop(t0 + dur + 0.02);
   }
   const sfx = {
-    shoot: () => tone(280, 0.09, "triangle", 0.12),
-    bounce: (v) => { if (v > 120) tone(150 + Math.random() * 50, 0.06, "square", 0.06); },
-    rim: () => tone(520, 0.07, "square", 0.08),
-    score: (swish) => {
-      if (swish) { tone(880, 0.1, "sine", 0.14); tone(1174, 0.16, "sine", 0.14, 0.08); }
-      else { tone(660, 0.09, "sine", 0.13); tone(880, 0.13, "sine", 0.13, 0.07); }
-    },
-    buzzer: () => { tone(110, 0.7, "sawtooth", 0.18); tone(116, 0.7, "sawtooth", 0.12, 0.02); },
+    coin: () => { tone(988, 0.07, "square", 0.12); tone(1319, 0.22, "square", 0.12, 0.07); },
+    shoot: () => tone(520, 0.13, "square", 0.1, 0, 140),
+    bounce: () => tone(150 + Math.random() * 40, 0.05, "square", 0.05),
+    rim: () => tone(620, 0.05, "square", 0.07, 0, 480),
+    scoreRim: () => { tone(523, 0.08, "square", 0.11); tone(659, 0.12, "square", 0.11, 0.08); },
+    scoreSwish: () => { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.09, "square", 0.11, i * 0.06)); },
+    buzzer: () => { tone(98, 0.8, "square", 0.16); tone(92, 0.8, "square", 0.12, 0.02); },
   };
 
-  /* ---------- попапы ---------- */
-  const SCORE_SWISH = ["SWISH! 🔥", "ЧИСТО! ✨", "НЕВЕРОЯТНО! 🤯", "ДА! 💥"];
-  const SCORE_RIM = ["+1", "ЕСТЬ! 💪", "В ТОЧКУ! 🎯", "КРАСАВЧИК! 😎"];
-  const MISS = ["Мимо 😅", "Куда метишь? 🤨", "Мимо! Ещё разок!", "Рим обиделся 🥲", "Не туда 😂"];
+  /* ---------- попапы и частицы ---------- */
+  const SCORE_SWISH = ["SWISH!", "ЧИСТО!", "НЕВЕРОЯТНО!", "ДА!"];
+  const SCORE_RIM = ["+1", "ЕСТЬ!", "В ТОЧКУ!", "КРАСАВЧИК!"];
+  const MISS = ["МИМО...", "КУДА?", "ЕЩЁ РАЗОК!", "НЕ ТУДА!"];
   const rnd = (arr) => arr[(Math.random() * arr.length) | 0];
   function popup(txt, color) {
     const g = geom();
-    state.popups.push({ txt, x: g.hoopX, y: g.rimY - 60 * S, t: 0, life: 1.1, color: color || "#fff" });
+    state.popups.push({ txt, x: g.hoopX, y: g.rimY - 52 * S, t: 0, life: 1.15, color: color || "#fff" });
+  }
+  function burst(x, y, color, n, spd) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = (0.3 + Math.random() * 0.7) * spd;
+      state.parts.push({
+        x, y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - spd * 0.4,
+        t: 0, life: 0.5 + Math.random() * 0.5,
+        color, s: Math.random() < 0.5 ? 2 : 1,
+      });
+    }
   }
 
-  /* ---------- игровая логика ---------- */
+  /* ---------- логика ---------- */
   function startGame() {
     ensureAudio();
+    sfx.coin();
     state.mode = "playing";
     state.score = 0;
     state.timeLeft = GAME_TIME;
     state.ball = null;
     state.popups = [];
+    state.parts = [];
     state.aim.down = false;
     state.aim.power = 0;
     overlay.classList.add("hidden");
@@ -149,12 +186,11 @@
     }
     hudBest.textContent = state.best;
     overlayText.innerHTML =
-      `Твой счёт: <b class="red">${state.score}</b> · Рекорд: <b>${state.best}</b><br/><br/>` +
-      (state.score >= 15 ? "Легенда площадки! 🏆" :
-       state.score >= 8 ? "Очень достойно! 👏" :
-       state.score >= 3 ? "Неплохо, но можно лучше! 💪" :
-                         "Разминка удалась 😄");
-    startBtn.textContent = "🔁 Ещё раз";
+      `ТВОЙ СЧЁТ: <span style="color:#ffd166">${state.score}</span> · РЕКОРД: <span style="color:#7bf1a8">${state.best}</span><br/><br/>` +
+      (state.score >= 15 ? "ЛЕГЕНДА ПЛОЩАДКИ!" :
+       state.score >= 8 ? "ОЧЕНЬ ДОСТОЙНО!" :
+       state.score >= 3 ? "НЕПЛОХО!" : "РАЗМИНКА УДАЛАСЬ!");
+    startBtn.textContent = "▶ ЕЩЁ РАЗ";
     overlay.classList.remove("hidden");
   }
 
@@ -189,33 +225,31 @@
     b.y += b.vy * dt;
     b.rot += (b.vx * dt) / b.r;
 
-    // пол
     if (b.y + b.r > g.groundY) {
       b.y = g.groundY - b.r;
-      if (Math.abs(b.vy) > 90) sfx.bounce(Math.abs(b.vy));
+      if (Math.abs(b.vy) > 90) sfx.bounce();
       b.vy = -b.vy * 0.55;
       b.vx *= 0.78;
       if (Math.abs(b.vy) < 60) b.vy = 0;
     }
-    // стены и потолок
     if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.6; }
-    if (b.x + b.r > W) { b.x = W - b.r; b.vx = -Math.abs(b.vx) * 0.6; }
+    if (b.x + b.r > iw) { b.x = iw - b.r; b.vx = -Math.abs(b.vx) * 0.6; }
     if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy) * 0.6; }
 
-    // щит (справа от кольца)
+    // щит
     const boardX = g.hoopX + g.rimR + 2;
-    const boardW = 9 * S + 4;
-    const boardTop = g.rimY - 115 * S;
-    const boardBot = g.rimY + 6;
+    const boardW = Math.max(4, 8 * S);
+    const boardTop = g.rimY - 110 * S;
+    const boardBot = g.rimY + 5;
     if (b.vx > 0 && b.x + b.r > boardX && b.x - b.r < boardX + boardW && b.y > boardTop && b.y < boardBot) {
       b.x = boardX - b.r;
       b.vx = -Math.abs(b.vx) * 0.55;
-      sfx.bounce(200);
+      sfx.bounce();
     }
 
-    // обод (две точки)
+    // обод
     for (const sx of [-1, 1]) {
-      const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = 4 * S + 2;
+      const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = Math.max(2, 3.5 * S);
       const dx = b.x - cx, dy = b.y - cy;
       const d = Math.hypot(dx, dy);
       if (d < b.r + pr && d > 0) {
@@ -232,30 +266,32 @@
       }
     }
 
-    // попадание: мяч пересекает плоскость кольца сверху вниз между стойками
-    if (!b.scored && prevY < g.rimY && b.y >= g.rimY && Math.abs(b.x - g.hoopX) < g.rimR - 5 && b.vy > 0) {
+    // попадание
+    if (!b.scored && prevY < g.rimY && b.y >= g.rimY && Math.abs(b.x - g.hoopX) < g.rimR - 4 && b.vy > 0) {
       b.scored = true;
       state.netT = 1;
+      state.shake = 0.3;
       const swish = !b.rimTouched;
       state.score += swish ? 2 : 1;
       popup(swish ? rnd(SCORE_SWISH) : rnd(SCORE_RIM), swish ? "#ffd166" : "#7bf1a8");
-      sfx.score(swish);
+      burst(g.hoopX, g.rimY, swish ? "#ffd166" : "#7bf1a8", swish ? 30 : 16, 190 * S);
+      if (swish) burst(g.hoopX, g.rimY, "#7bf1ff", 14, 150 * S);
+      swish ? sfx.scoreSwish() : sfx.scoreRim();
       updateHud();
     }
 
-    // мяч успокоился -> новый бросок
     const onFloor = Math.abs(b.y + b.r - g.groundY) < 1 && b.vy === 0;
     if (onFloor && Math.hypot(b.vx, b.vy) < 40) {
       b.restT += dt;
       if (b.restT > 0.45) {
-        if (!b.scored) popup(rnd(MISS), "#9a9aa6");
+        if (!b.scored) popup(rnd(MISS), "#8a8a99");
         state.ball = null;
       }
     } else {
       b.restT = 0;
     }
-    if (b.age > 6) { // страховка
-      if (!b.scored && b.age > 5.5) popup(rnd(MISS), "#9a9aa6");
+    if (b.age > 6) {
+      if (!b.scored && b.age > 5.5) popup(rnd(MISS), "#8a8a99");
       state.ball = null;
     }
   }
@@ -263,19 +299,18 @@
   /* ---------- ввод ---------- */
   const DEG = Math.PI / 180;
   function updateAim(e) {
+    const p = toGame(e);
     const h = hand();
-    let ang = Math.atan2(e.clientY - h.y, e.clientX - h.x);
-    ang = Math.max(-85 * DEG, Math.min(-25 * DEG, ang)); // только вверх-вправо
+    let ang = Math.atan2(p.y - h.y, p.x - h.x);
+    ang = clamp(ang, -85 * DEG, -25 * DEG);
     state.aim.ang = ang;
-    state.aim.px = e.clientX;
-    state.aim.py = e.clientY;
   }
 
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
     if (state.mode !== "playing") return;
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     updateAim(e);
     if (!state.ball) {
       state.aim.down = true;
@@ -307,68 +342,61 @@
     muteBtn.textContent = state.muted ? "🔇" : "🔊";
   });
 
-  /* ---------- отрисовка ---------- */
-  function roundRect(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+  /* ---------- отрисовка (во внутренних пикселях канваса) ---------- */
+  function px(x, y, w, h, c) {
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h));
+  }
+  function font(pxSize) {
+    ctx.font = `${Math.max(5, Math.round(pxSize))}px "Press Start 2P", monospace`;
   }
 
   function drawBackground(g) {
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, "#141019");
-    grad.addColorStop(0.6, "#0b0b10");
-    grad.addColorStop(1, "#120c0a");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
+    px(0, 0, iw, ih, "#0d0a12");
+    px(0, 0, iw, ih * 0.55, "#171226");
+    // "прожектор" ступенчатыми полосами
+    for (let i = 0; i < 5; i++) {
+      const t = i / 5;
+      ctx.fillStyle = `rgba(216,31,26,${0.16 * (1 - t)})`;
+      ctx.beginPath();
+      ctx.arc(g.hoopX, g.rimY - 30 * S, (0.24 - t * 0.1) * Math.min(iw, ih), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
 
-    // прожектор за кольцом
-    const spot = ctx.createRadialGradient(g.hoopX, g.rimY - 40 * S, 10, g.hoopX, g.rimY - 40 * S, Math.min(W, H) * 0.55);
-    spot.addColorStop(0, "rgba(216,31,26,0.20)");
-    spot.addColorStop(1, "rgba(216,31,26,0)");
-    ctx.fillStyle = spot;
-    ctx.fillRect(0, 0, W, H);
-
-    // разметка площадки
+    // пол: линия + дизеринг
+    px(0, g.groundY, iw, 3, "rgba(255,255,255,0.14)");
+    for (let x = 0; x < iw; x += 4) px(x, g.groundY + 4, 2, 1, "rgba(255,255,255,0.06)");
+    // разметка
     ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(0, g.groundY); ctx.lineTo(W, g.groundY); ctx.stroke();
-    ctx.beginPath(); ctx.arc(W / 2, g.groundY, Math.min(W, H) * 0.16, Math.PI, 0); ctx.stroke();
-    ctx.strokeStyle = "rgba(216,31,26,0.35)";
-    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, Math.min(W, H) * 0.3, Math.PI, 0); ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,0.07)";
-    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, Math.min(W, H) * 0.3, -0.5, 0.5); ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(iw / 2, g.groundY, Math.min(iw, ih) * 0.16, Math.PI, 0); ctx.stroke();
+    ctx.strokeStyle = "rgba(216,31,26,0.4)";
+    ctx.beginPath(); ctx.arc(g.hoopX, g.groundY, Math.min(iw, ih) * 0.3, Math.PI, 0); ctx.stroke();
   }
 
   function drawHoop(g) {
+    // стойка
+    px(g.hoopX + g.rimR + 2 + Math.max(4, 8 * S) / 2 - 2 * S, g.rimY - 110 * S, 4 * S, g.groundY - (g.rimY - 110 * S), "#3a3a4d");
     // щит
     const boardX = g.hoopX + g.rimR + 2;
-    const boardW = 9 * S + 4;
-    const boardTop = g.rimY - 115 * S;
-    const boardH = 115 * S;
-    ctx.fillStyle = "rgba(240,240,245,0.92)";
-    roundRect(boardX, boardTop, boardW, boardH, 3);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(216,31,26,0.8)";
-    ctx.lineWidth = 3 * S;
-    ctx.strokeRect(boardX + boardW * 0.15, g.rimY - 34 * S, boardW * 0.7, 26 * S);
-    // стойка
-    ctx.strokeStyle = "rgba(255,255,255,0.25)";
-    ctx.lineWidth = 6 * S;
-    ctx.beginPath();
-    ctx.moveTo(boardX + boardW / 2, boardTop + boardH);
-    ctx.lineTo(boardX + boardW / 2, g.groundY);
-    ctx.stroke();
+    const boardW = Math.max(4, 8 * S);
+    const boardTop = g.rimY - 110 * S;
+    const boardH = 110 * S;
+    px(boardX, boardTop, boardW, boardH, "#e8e8f0");
+    px(boardX, boardTop, boardW, 2, "#d81f1a");
+    px(boardX, boardTop + boardH - 2, boardW, 2, "#d81f1a");
+    // квадрат-мишень
+    const ts = 22 * S;
+    ctx.strokeStyle = "#d81f1a";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boardX - ts - 3 * S, g.rimY - ts - 3 * S, ts, ts);
 
     // сетка
-    const sag = state.netT * 16 * S;
-    ctx.strokeStyle = "rgba(255,255,255,0.55)";
-    ctx.lineWidth = 1.6 * S;
-    const topY = g.rimY + 3, botY = g.rimY + 52 * S + sag;
+    const sag = state.netT * 12 * S;
+    ctx.strokeStyle = "rgba(255,255,255,0.5)";
+    ctx.lineWidth = 1;
+    const topY = g.rimY + 3, botY = g.rimY + 46 * S + sag;
     for (let i = 0; i <= 5; i++) {
       const t = i / 5;
       const xTop = g.hoopX - g.rimR + t * g.rimR * 2;
@@ -390,17 +418,12 @@
 
     // обод
     ctx.strokeStyle = "#ff6b3d";
-    ctx.lineWidth = 5 * S;
+    ctx.lineWidth = Math.max(2, 4 * S);
     ctx.beginPath();
     ctx.moveTo(g.hoopX - g.rimR, g.rimY);
     ctx.lineTo(g.hoopX + g.rimR, g.rimY);
     ctx.stroke();
-    ctx.fillStyle = "#ff6b3d";
-    for (const sx of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(g.hoopX + sx * g.rimR, g.rimY, 4 * S + 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    for (const sx of [-1, 1]) px(g.hoopX + sx * g.rimR - 2, g.rimY - 2, 4, 4, "#ff6b3d");
   }
 
   function drawPlayer(g) {
@@ -408,41 +431,37 @@
     const skin = "#e8b98a";
     // ноги
     ctx.strokeStyle = "#1d2b53";
-    ctx.lineWidth = 11 * S;
+    ctx.lineWidth = Math.max(3, 9 * S);
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(x - 7 * S, y - 36 * S); ctx.lineTo(x - 10 * S, y - 2 * S);
-    ctx.moveTo(x + 7 * S, y - 36 * S); ctx.lineTo(x + 11 * S, y - 2 * S);
+    ctx.moveTo(x - 6 * S, y - 34 * S); ctx.lineTo(x - 9 * S, y - 2 * S);
+    ctx.moveTo(x + 6 * S, y - 34 * S); ctx.lineTo(x + 10 * S, y - 2 * S);
     ctx.stroke();
     // кроссовки
-    ctx.fillStyle = "#fff";
-    ctx.beginPath(); ctx.ellipse(x - 12 * S, y - 2 * S, 9 * S, 4.5 * S, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(x + 13 * S, y - 2 * S, 9 * S, 4.5 * S, 0, 0, Math.PI * 2); ctx.fill();
-    // майка (красная, №23)
-    ctx.fillStyle = "#d81f1a";
-    roundRect(x - 21 * S, y - 80 * S, 42 * S, 48 * S, 10 * S);
-    ctx.fill();
+    px(x - 18 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
+    px(x + 5 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
+    // красная майка №23
+    const jw = 40 * S, jh = 46 * S, jx = x - jw / 2, jy = y - 78 * S;
+    px(jx, jy, jw, jh, "#d81f1a");
     ctx.strokeStyle = "#f5f5f5";
-    ctx.lineWidth = 2.5 * S;
-    roundRect(x - 21 * S, y - 80 * S, 42 * S, 48 * S, 10 * S);
-    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.strokeRect(jx, jy, jw, jh);
+    px(jx, jy + jh - 4 * S, jw, 2 * S, "#f5f5f5"); // полоса по низу
     ctx.fillStyle = "#fff";
-    ctx.font = `${Math.round(20 * S)}px Anton, "Arial Black", sans-serif`;
+    font(9 * S);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("23", x, y - 56 * S);
-    // голова
+    ctx.fillText("23", x, y - 55 * S);
+    // голова + повязка
     ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.arc(x, y - 94 * S, 13 * S, 0, Math.PI * 2); ctx.fill();
-    // повязка
-    ctx.fillStyle = "#d81f1a";
-    ctx.fillRect(x - 13 * S, y - 102 * S, 26 * S, 5 * S);
-    // рука по направлению прицела
+    ctx.beginPath(); ctx.arc(x, y - 92 * S, 12 * S, 0, Math.PI * 2); ctx.fill();
+    px(x - 12 * S, y - 100 * S, 24 * S, 4 * S, "#d81f1a");
+    // рука по прицелу
     const h = hand();
     ctx.strokeStyle = skin;
-    ctx.lineWidth = 8 * S;
+    ctx.lineWidth = Math.max(3, 7 * S);
     ctx.beginPath();
-    ctx.moveTo(x + 12 * S, y - 74 * S);
+    ctx.moveTo(x + 10 * S, y - 72 * S);
     ctx.lineTo(h.x, h.y);
     ctx.stroke();
   }
@@ -454,7 +473,7 @@
     ctx.fillStyle = "#f5842a";
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#7a3c10";
-    ctx.lineWidth = Math.max(1.5, r * 0.12);
+    ctx.lineWidth = Math.max(1, r * 0.14);
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
@@ -463,6 +482,8 @@
     ctx.moveTo(-r * 0.72, r * 0.72); ctx.quadraticCurveTo(0, r * 0.25, r * 0.72, r * 0.72);
     ctx.stroke();
     ctx.restore();
+    // блик-пиксель
+    px(x - r * 0.45, y - r * 0.5, Math.max(1, r * 0.25), Math.max(1, r * 0.25), "rgba(255,255,255,0.7)");
   }
 
   function drawTrajectory() {
@@ -471,50 +492,61 @@
     const h = hand();
     const v = perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power);
     let x = h.x, y = h.y, vx = Math.cos(state.aim.ang) * v, vy = Math.sin(state.aim.ang) * v;
-    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    const d = Math.max(1, Math.round(1.6 * S));
     for (let i = 0; i < 34; i++) {
       const dt = 0.045;
       vy += G * dt;
       x += vx * dt;
       y += vy * dt;
       if (y > g.groundY - g.ballR) break;
-      if (i % 3 === 0) {
-        ctx.beginPath();
-        ctx.arc(x, y, 3.2 * S, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      if (i % 3 === 0) px(x, y, d, d, "rgba(255,255,255,0.4)");
     }
   }
 
-  function drawCharge(g) {
+  function drawPowerBar(g) {
     if (state.mode !== "playing" || !state.aim.down || state.ball) return;
-    const h = hand();
-    const p = state.aim.power;
-    ctx.strokeStyle = `hsl(${120 - 120 * p}, 85%, 55%)`;
-    ctx.lineWidth = 5 * S;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(h.x, h.y, g.ballR + 9 * S, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
-    ctx.stroke();
+    const cells = 10;
+    const cw = Math.max(3, 4.5 * S), ch = Math.max(4, 7 * S);
+    const x0 = g.px - (cells * cw) / 2, y0 = g.groundY - 128 * S;
+    font(6 * S);
+    ctx.fillStyle = "#8a8a99";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText("POWER", g.px, y0 - 4);
+    const filled = Math.ceil(state.aim.power * cells);
+    for (let i = 0; i < cells; i++) {
+      const on = i < filled;
+      const c = !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147";
+      px(x0 + i * cw, y0, cw - 1, ch, c);
+    }
   }
 
   function drawPopups(dt) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    font(9 * S);
     for (const p of state.popups) {
       p.t += dt;
-      const a = Math.max(0, 1 - p.t / p.life);
-      ctx.globalAlpha = a;
-      ctx.font = `${Math.round(30 * S)}px Anton, "Arial Black", sans-serif`;
+      ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+      const y = p.y - p.t * 34 * S;
+      ctx.fillStyle = "#000";
+      ctx.fillText(p.txt, p.x + 2, y + 2);
       ctx.fillStyle = p.color;
-      ctx.strokeStyle = "rgba(0,0,0,0.6)";
-      ctx.lineWidth = 5;
-      const y = p.y - p.t * 46 * S;
-      ctx.strokeText(p.txt, p.x, y);
       ctx.fillText(p.txt, p.x, y);
     }
     ctx.globalAlpha = 1;
     state.popups = state.popups.filter((p) => p.t < p.life);
+  }
+
+  function stepParts(dt) {
+    for (const p of state.parts) {
+      p.t += dt;
+      p.vy += G * 0.5 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      px(p.x, p.y, p.s, p.s, p.color);
+    }
+    state.parts = state.parts.filter((p) => p.t < p.life);
   }
 
   /* ---------- главный цикл ---------- */
@@ -538,19 +570,25 @@
       updateHud();
     }
     if (state.netT > 0) state.netT = Math.max(0, state.netT - dt * 2.2);
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
 
+    ctx.save();
+    if (state.shake > 0) {
+      ctx.translate((Math.random() * 2 - 1) * state.shake * 7 * S, (Math.random() * 2 - 1) * state.shake * 7 * S);
+    }
     drawBackground(g);
     drawHoop(g);
     drawPlayer(g);
     drawTrajectory();
-    drawCharge(g);
-    if (state.ball) {
-      drawBall(state.ball.x, state.ball.y, state.ball.r, state.ball.rot);
-    } else if (state.mode === "playing") {
+    drawPowerBar(g);
+    if (state.ball) drawBall(state.ball.x, state.ball.y, state.ball.r, state.ball.rot);
+    else if (state.mode === "playing") {
       const h = hand();
       drawBall(h.x, h.y, g.ballR, 0);
     }
+    stepParts(dt);
     drawPopups(dt);
+    ctx.restore();
 
     requestAnimationFrame(frame);
   }

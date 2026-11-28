@@ -3,122 +3,251 @@
 html, body {
   height: 100%;
   overflow: hidden;
-  background: #0b0b10;
   overscroll-behavior: none;
   touch-action: none;
-  font-family: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: #f2f2f5;
   -webkit-user-select: none;
   user-select: none;
+  font-family: "Press Start 2P", monospace;
+  color: #f2f2f5;
 }
 
+/* фон зала с髮 pixel-сеткой */
+body {
+  background-color: #07070c;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 22px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- корпус автомата ---------- */
+.cabinet {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background: linear-gradient(180deg, #262633 0%, #17171f 55%, #101018 100%);
+}
+@media (min-width: 760px) and (min-height: 560px) {
+  .cabinet {
+    width: min(94vw, 780px);
+    height: min(94dvh, 860px);
+    border: 4px solid #000;
+    border-radius: 26px;
+    box-shadow:
+      inset 0 0 0 3px #34344a,
+      inset 0 -14px 0 rgba(0, 0, 0, 0.45),
+      0 24px 70px rgba(0, 0, 0, 0.85);
+    padding: 16px;
+  }
+}
+
+/* ---------- неоновая вывеска ---------- */
+.marquee {
+  text-align: center;
+  padding: 12px 8px 10px;
+  background: linear-gradient(180deg, #1c1133, #0c0918);
+  border: 3px solid #000;
+  border-radius: 14px;
+  box-shadow:
+    inset 0 0 22px rgba(255, 60, 90, 0.28),
+    inset 0 0 6px rgba(255, 209, 102, 0.2);
+  flex: 0 0 auto;
+}
+.marquee h1 {
+  font-size: clamp(13px, 4.6vw, 30px);
+  color: #ffd166;
+  text-shadow:
+    0 0 8px #ff9d00,
+    0 0 24px #ff5147,
+    3px 3px 0 #7a1020;
+  animation: flicker 5s infinite;
+  letter-spacing: 2px;
+}
+.marquee .coin {
+  margin-top: 8px;
+  font-size: clamp(6px, 1.8vw, 9px);
+  color: #7bf1a8;
+  text-shadow: 0 0 10px rgba(123, 241, 168, 0.8);
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes flicker {
+  0%, 100% { opacity: 1; }
+  90% { opacity: 1; }
+  91% { opacity: 0.55; }
+  92% { opacity: 1; }
+  95% { opacity: 0.7; }
+  96% { opacity: 1; }
+}
+
+/* ---------- экран ---------- */
+.screen-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #000;
+  border: 6px solid #05050a;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 46px rgba(0, 0, 0, 0.95),
+    inset 0 0 10px rgba(110, 170, 255, 0.10);
+}
 #game {
-  position: fixed;
+  position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
   touch-action: none;
 }
+.scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0 2px,
+    rgba(0, 0, 0, 0.26) 2px 4px
+  );
+}
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(ellipse at center, transparent 52%, rgba(0, 0, 0, 0.55) 100%);
+}
 
-/* ---- HUD ---- */
+/* ---------- HUD ---------- */
 #hud {
-  position: fixed;
+  position: absolute;
   top: 0; left: 0; right: 0;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
   z-index: 5;
   pointer-events: none;
 }
-.stats { display: flex; gap: 10px; }
+.stats { display: flex; gap: 8px; }
 .stat {
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
-  padding: 6px 14px;
+  background: rgba(0, 0, 0, 0.78);
+  border: 3px solid #fff;
+  box-shadow: 4px 4px 0 #000;
+  padding: 6px 10px;
   text-align: center;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  min-width: 72px;
+  min-width: 62px;
 }
 .stat .label {
   display: block;
-  font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #9a9aa6;
+  font-size: 6px;
+  color: #7bf1a8;
+  margin-bottom: 5px;
+  letter-spacing: 1px;
 }
 .stat .value {
   display: block;
-  font-family: "Anton", "Arial Black", sans-serif;
-  font-size: 1.5rem;
-  line-height: 1.1;
+  font-size: 15px;
+  color: #ffd166;
+  text-shadow: 2px 2px 0 #7a1020;
 }
-#hudTime.low { color: #ff5147; animation: pulse 0.5s infinite alternate; }
-@keyframes pulse { from { transform: scale(1); } to { transform: scale(1.15); } }
+#hudTime.low { color: #ff5147; animation: blink 0.4s steps(2, start) infinite; }
 
 .hud-buttons { display: flex; gap: 8px; pointer-events: auto; }
 .icon-btn {
-  width: 44px; height: 44px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, 0.45);
+  width: 40px; height: 40px;
+  border: 3px solid #fff;
+  border-radius: 0;
+  box-shadow: 3px 3px 0 #000;
+  background: #000;
   color: #fff;
-  font-size: 1.15rem;
+  font-size: 15px;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
-.icon-btn:active { transform: scale(0.92); }
+.icon-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #000; }
 
-/* ---- оверлей ---- */
+/* ---------- стартовый экран ---------- */
 #overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(5, 5, 10, 0.74);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(3, 3, 8, 0.85);
   z-index: 10;
-  padding: 20px;
-  transition: opacity 0.25s;
+  padding: 16px;
+  transition: opacity 0.2s;
 }
 #overlay.hidden { opacity: 0; pointer-events: none; }
 .card {
-  max-width: 480px;
+  max-width: 520px;
   width: 100%;
   text-align: center;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 24px;
-  padding: 30px 26px;
+  background: #0a0a12;
+  border: 4px solid #fff;
+  box-shadow: 8px 8px 0 #d81f1a, 0 0 46px rgba(216, 31, 26, 0.4);
+  padding: clamp(18px, 4vw, 30px);
 }
 .card h1 {
-  font-family: "Anton", "Arial Black", sans-serif;
-  font-size: clamp(2.6rem, 11vw, 4rem);
-  line-height: 0.95;
-  color: #d81f1a;
-  text-shadow: 0 0 30px rgba(216, 31, 26, 0.6);
-  margin-bottom: 16px;
+  font-size: clamp(17px, 6vw, 32px);
+  line-height: 1.5;
+  color: #ffd166;
+  text-shadow: 3px 3px 0 #d81f1a, 6px 6px 0 #1d4ed8;
+  margin-bottom: 18px;
 }
-.card p { color: #c9c9d2; font-size: 0.95rem; line-height: 1.55; margin-bottom: 20px; }
-.card .red { color: #ff5147; }
-.card b { color: #fff; }
+.card p {
+  font-size: clamp(7px, 2vw, 9px);
+  line-height: 2.1;
+  color: #c9c9d2;
+  margin-bottom: 22px;
+}
 .btn {
-  font-family: "Anton", "Arial Black", sans-serif;
-  font-size: 1.3rem;
-  letter-spacing: 0.05em;
+  font-family: "Press Start 2P", monospace;
+  font-size: clamp(10px, 2.6vw, 14px);
   color: #fff;
   background: #d81f1a;
-  border: none;
-  border-radius: 16px;
-  padding: 14px 44px;
+  border: 0;
+  border-radius: 0;
+  padding: 16px 26px;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(216, 31, 26, 0.45);
-  transition: transform 0.12s, filter 0.12s;
+  box-shadow: 0 6px 0 #7a1020, 5px 5px 0 #000;
+  animation: blink 1.2s steps(2, start) infinite;
 }
-.btn:hover { filter: brightness(1.12); }
-.btn:active { transform: scale(0.95); }
+.btn:hover { background: #f0322a; }
+.btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #7a1020, 3px 3px 0 #000; animation: none; }
+
+/* ---------- панель управления (декор) ---------- */
+.deck {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px 8px;
+}
+.deck .pad { display: flex; gap: 10px; }
+.pbtn {
+  width: clamp(26px, 7vw, 38px);
+  height: clamp(26px, 7vw, 38px);
+  border-radius: 50%;
+  border: 3px solid #000;
+  box-shadow: inset -3px -5px 0 rgba(0, 0, 0, 0.45), inset 3px 4px 0 rgba(255, 255, 255, 0.3), 0 4px 0 #000;
+}
+.pbtn.red { background: radial-gradient(circle at 35% 30%, #ff7a6e, #e0332b 60%, #8f1410); }
+.pbtn.yellow { background: radial-gradient(circle at 35% 30%, #ffe89a, #f5c542 60%, #a87e14); }
+.deck .label {
+  font-size: clamp(6px, 1.7vw, 8px);
+  color: #8a8a99;
+  text-align: center;
+  line-height: 1.8;
+}

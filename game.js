@@ -607,15 +607,16 @@
     for (const st of stars) px(st.x, st.y, st.s, st.s, st.c);
   }
 
-  // The floor is a perspective band; every marking is measured from the hoop
-  // so the key, the free-throw circle and the arc sit where the basket is.
+  // Sideline camera: the court runs left -> right, the player is on the left and
+  // the basket on the right. So the key grows to the LEFT of the basket and the
+  // three-point arc is the left half of an ellipse around it, not a bowl
+  // spreading into the depth of the screen.
   function drawCourt(g) {
     const top = g.groundY;
-    const band = Math.max(12, ih - top);          // visible floor height
-    const dep = (d) => top + band * d;            // 0 = horizon, 1 = front edge
-    const persp = (d) => 1 + 0.5 * d;             // widths grow toward the viewer
-    const vpx = iw * 0.5;                         // vanishing point on the horizon
-    const hx = g.hoopX;                           // basket line: anchor for markings
+    const band = Math.max(12, ih - top);   // visible floor height
+    const dep = (d) => top + band * d;     // 0 = horizon, 1 = front edge
+    const vpx = iw * 0.5;                  // vanishing point of the depth lines
+    const hx = g.hoopX;                    // basket line
 
     // --- parquet
     const grad = ctx.createLinearGradient(0, top, 0, ih);
@@ -625,13 +626,13 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, top, iw, band);
 
-    // plank rows: seams get denser towards the horizon
+    // planks run along the court: horizontal seams, denser near the horizon
     for (let k = 1; k <= 7; k++) {
       const d = Math.pow(k / 7, 1.75);
       px(0, dep(d), iw, 1, "rgba(16,7,9,0.5)");
       px(0, dep(d) + 1, iw, 1, "rgba(255,232,214,0.10)");
     }
-    // plank ends: seams run into the vanishing point (this is what sells the plane)
+    // plank ends run across the court, so they converge to the vanishing point
     ctx.lineWidth = 1;
     ctx.strokeStyle = "rgba(16,7,9,0.32)";
     for (let i = -4; i <= 4; i++) {
@@ -646,41 +647,46 @@
     px(0, top - 1, iw, 2, "rgba(255,246,232,0.30)");
     px(0, top + 1, iw, 1, "rgba(0,0,0,0.5)");
 
-    const lw = Math.max(1.5, 2 * S);
+    const lw = Math.max(1.3, 1.7 * S);
+    const cy = dep(0.37);                  // basket's floor point in the visible depth
+    const keyLen = Math.min(64 * S, hx * 0.62);  // baseline -> free-throw line
+    const keyDepth = band * 0.24;          // how wide the key reads across the court
+    const ftX = hx - keyLen;
 
-    // --- the key (paint): from the baseline into the depth, centred on the basket
-    const dFar = 0.08, dNear = 0.66;
-    const keyFar = 19 * S * persp(dFar);
-    const keyNear = 30 * S * persp(dNear);
+    // --- the key (paint): a band running from the baseline towards mid-court
     ctx.beginPath();
-    ctx.moveTo(hx - keyFar, dep(dFar));
-    ctx.lineTo(hx + keyFar, dep(dFar));
-    ctx.lineTo(hx + keyNear, dep(dNear));
-    ctx.lineTo(hx - keyNear, dep(dNear));
+    ctx.moveTo(hx, cy - keyDepth);
+    ctx.lineTo(ftX, cy - keyDepth * 0.84);
+    ctx.lineTo(ftX, cy + keyDepth * 0.84);
+    ctx.lineTo(hx, cy + keyDepth);
     ctx.closePath();
-    ctx.fillStyle = "rgba(216,31,26,0.24)";
+    ctx.fillStyle = "rgba(216,31,26,0.26)";
     ctx.fill();
     ctx.lineWidth = lw;
     ctx.strokeStyle = "rgba(255,246,232,0.34)";
     ctx.stroke();
 
-    // --- free-throw circle right in front of the key
-    ctx.lineWidth = Math.max(1.3, 1.7 * S);
-    ctx.strokeStyle = "rgba(255,246,232,0.28)";
+    // --- baseline under the board, running across the court
+    px(hx + g.rimR * 0.7, cy - keyDepth * 1.25, Math.max(1, 1.6 * S), keyDepth * 2.5, "rgba(255,246,232,0.20)");
+
+    // --- free-throw line and its circle
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = "rgba(255,246,232,0.30)";
     ctx.beginPath();
-    ctx.ellipse(hx, dep(dNear), keyNear * 0.92, Math.max(2, band * 0.085), 0, 0, Math.PI * 2);
+    ctx.moveTo(ftX, cy - keyDepth * 0.84);
+    ctx.lineTo(ftX, cy + keyDepth * 0.84);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(ftX, cy, keyDepth * 0.9, keyDepth * 0.5, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // --- three-point arc wrapping around the basket
-    const rx3 = Math.max(28 * S, hx - g.px + 30 * S);
-    ctx.lineWidth = Math.max(2, 2.4 * S);
+    // --- three-point arc: left half of an ellipse around the basket
+    const r3 = Math.max(30 * S, hx - g.px + 12 * S);
+    ctx.lineWidth = Math.max(1.8, 2.2 * S);
     ctx.strokeStyle = "rgba(255,96,82,0.8)";
     ctx.beginPath();
-    ctx.ellipse(hx, top + 2, rx3, band * 0.66, 0, 0, Math.PI);
+    ctx.ellipse(hx, cy, r3, band * 0.30, 0, Math.PI / 2, Math.PI * 1.5);
     ctx.stroke();
-
-    // --- baseline running into the depth under the board
-    px(hx + g.rimR * 0.75, top + 2, Math.max(1, 1.6 * S), band * 0.5, "rgba(255,246,232,0.18)");
 
     // shadows on the parquet
     ctx.fillStyle = "rgba(0,0,0,0.4)";
@@ -689,7 +695,7 @@
       const t = i / 3;
       ctx.fillStyle = `rgba(216,31,26,${0.09 * (1 - t)})`;
       ctx.beginPath();
-      ctx.ellipse(hx, dep(0.28), (0.16 - t * 0.04) * iw, (0.1 - t * 0.02) * band, 0, 0, Math.PI * 2);
+      ctx.ellipse(hx - 6 * S, cy, (0.10 - t * 0.025) * iw, (0.5 - t * 0.12) * keyDepth, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }

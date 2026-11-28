@@ -180,4 +180,5 @@ body {
 }
 @media (max-width: 480px) {
   .deck .copy { display: none; }
+  .icon-btn { width: 34px; height: 34px; font-size: 13px; opacity: 0.8; }
 }

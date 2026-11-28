@@ -20,7 +20,9 @@
     canvas.width = iw;
     canvas.height = ih;
     ctx.imageSmoothingEnabled = false;
-    S = Math.max(0.55, Math.min(1.3, Math.min(iw, ih) / 230));
+    // масштаб от ВЫСОТЫ площадки: на широких экранах игрок меньше,
+    // кольцо выше руки — дуги помещаются под потолок
+    S = Math.max(0.55, Math.min(1.3, ih / 260));
     stars = [];
     const n = Math.round((iw * ih) / 700);
     const cols = ["#33334d", "#4d4d6e", "#6e3344", "#c9c9d2"];
@@ -32,10 +34,11 @@
         s: Math.random() < 0.85 ? 1 : 2,
       });
     }
+    // ресайз в бою: мяч на старой траектории превратился бы в незаслуженный промах
+    try {
+      if (state.scene === "play" && state.ball && !state.ball.scored) state.ball = null;
+    } catch (_) {}
   }
-  if (window.ResizeObserver) new ResizeObserver(resize).observe(wrap);
-  window.addEventListener("resize", resize);
-  window.addEventListener("orientationchange", () => setTimeout(resize, 80));
   resize();
 
   function toGame(e) {
@@ -48,6 +51,7 @@
 
   /* ---------- константы ---------- */
   const G = 1500;
+  const STEP = 1 / 120;          // фиксированный шаг физики — детерминизм на любом FPS
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
@@ -63,16 +67,21 @@
 
   function needFor(stage) { return 2 + Math.floor(stage / 2); }
 
+  function rimYBase() {
+    // кольцо выше головы игрока и с запасом под щит
+    return clamp(Math.min(ih * 0.27, ih * 0.87 - 150 * S), 58 * S, ih * 0.42);
+  }
+
   function geom() {
     const m = Math.min(iw, ih);
-    const rimR = clamp(m * 0.062, 11, 30);
+    const rimR = clamp(m * 0.078, 13, 34);
     const boardW = Math.max(12, 26 * S);
     const hoopBaseX = Math.min(iw * 0.8, iw - rimR - boardW - 6);
     return {
       groundY: ih * 0.87,
       px: Math.max(iw * 0.17, 34 * S + 10),
       hoopX: hoopBaseX + state.hoopOff.dx,
-      rimY: ih * 0.27 + state.hoopOff.dy,
+      rimY: rimYBase() + state.hoopOff.dy,
       rimR,
       ballR: clamp(m * 0.033, 6, 14),
       boardW,
@@ -86,11 +95,12 @@
     score: 0,
     hi: parseInt(localStorage.getItem(BEST_KEY) || "0", 10) || 0,
     stage: 1, lives: 3, baskets: 0,
-    combo: 0, onFire: false, newHi: false, lastBonus: 0,
+    combo: 0, onFire: false, newHi: false, lastBonus: 0, lifeGained: false,
+    continues: 3,
     ball: null,
     aim: { ang: -1.0, down: false, power: 0 },
     popups: [], parts: [], netT: 0, shake: 0,
-    clearT: -1, contShown: 9, lastTick: -1,
+    clearT: -1, contShown: 9,
     hoopPhase: 0, hoopOff: { dx: 0, dy: 0 },
     muted: localStorage.getItem(MUTE_KEY) === "1",
     musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
@@ -107,18 +117,28 @@
     return { x: shX + Math.cos(a) * 50 * S, y: shY + Math.sin(a) * 50 * S };
   }
 
+  // скорость, при которой дуга проходит через центр кольца.
+  // Экранные координаты: Y растёт ВНИЗ, поэтому dy - dx*tan(ang).
+  function speedFor(ang, dx, dy) {
+    const c = Math.cos(ang);
+    const denom = 2 * c * c * (dy - dx * Math.tan(ang));
+    if (denom <= 1) return 0; // недостижимо: прицел ниже линии взгляда на кольцо
+    return Math.sqrt((G * dx * dx) / denom);
+  }
   function perfectSpeed(ang) {
     const g = geom();
     const h = hand();
     const dx = g.hoopX - h.x;
     const dy = g.rimY - h.y;
-    const c = Math.cos(ang);
-    const denom = 2 * c * c * (dx * Math.tan(ang) - dy);
-    if (denom <= 1) return 2200;
-    return Math.sqrt((G * dx * dx) / denom);
+    const v = speedFor(ang, dx, dy);
+    if (v > 0) return v;
+    // настильный прицел: честный «недолёт» — летит по выбранному направлению и падает раньше
+    const los = Math.atan2(dy, dx);
+    const rescue = speedFor(clamp(los - 25 * Math.PI / 180, -85 * Math.PI / 180, -25 * Math.PI / 180), dx, dy) || 600;
+    return clamp(rescue * 0.85, 220, 900);
   }
 
-  /* ---------- звук: sfx + чиптюн ---------- */
+  /* ---------- звук ---------- */
   let AC = null;
   function ensureAudio() {
     if (!AC) {
@@ -140,7 +160,7 @@
     o.start(t0);
     o.stop(t0 + dur + 0.02);
   }
-  function blip(freq, when, dur, type, vol) { // для музыки: абсолютное время
+  function blip(freq, when, dur, type, vol) {
     if (!AC) return;
     const o = AC.createOscillator();
     const gn = AC.createGain();
@@ -163,9 +183,10 @@
     clear: () => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.11, "square", 0.11, i * 0.1)); },
     over: () => { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.22, "triangle", 0.13, i * 0.18)); },
     tick: () => tone(880, 0.05, "square", 0.09),
+    oneUp: () => { [659, 784, 988].forEach((f, i) => tone(f, 0.1, "square", 0.1, i * 0.08)); },
   };
 
-  // чиптюн-луп: 32 шага, лид (square) + бас (triangle)
+  // чиптюн-луп
   const N = { A2: 110, B2: 123.47, D3: 146.83, E3: 164.81, G3: 196, A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, G4: 392, A4: 440, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99 };
   const LEAD = [
     N.A4, 0, N.C5, 0, N.E5, 0, N.C5, 0,
@@ -179,7 +200,7 @@
     N.D3, 0, 0, 0, N.A2, 0, 0, 0,
     N.E3, 0, 0, 0, N.E3, 0, N.E3, 0,
   ];
-  const STEP = 0.15;
+  const MSTEP = 0.15;
   let nextNote = 0, stepIdx = 0;
   function scheduleMusic() {
     if (!AC) return;
@@ -187,16 +208,16 @@
     if (nextNote < AC.currentTime) nextNote = AC.currentTime;
     while (nextNote < AC.currentTime + 0.3) {
       const l = LEAD[stepIdx % 32], b = BASS[stepIdx % 32];
-      if (l) blip(l, nextNote, STEP * 0.85, "square", 0.03);
-      if (b) blip(b, nextNote, STEP * 0.95, "triangle", 0.05);
-      nextNote += STEP;
+      if (l) blip(l, nextNote, MSTEP * 0.85, "square", 0.03);
+      if (b) blip(b, nextNote, MSTEP * 0.95, "triangle", 0.05);
+      nextNote += MSTEP;
       stepIdx++;
     }
   }
 
   /* ---------- попапы и частицы ---------- */
   const SCORE_SWISH = ["SWISH!", "ЧИСТО!", "КРАСОТА!"];
-  const SCORE_RIM = ["+1", "ЕСТЬ!", "В ТОЧКУ!"];
+  const SCORE_RIM = ["ЕСТЬ!", "В ТОЧКУ!", "НЕПЛОХО!"];
   const MISS = ["МИМО...", "КУДА?", "ЕЩЁ РАЗОК!", "НЕ ТУДА!"];
   const rnd = (arr) => arr[(Math.random() * arr.length) | 0];
   function popup(txt, x, y, color) {
@@ -215,10 +236,18 @@
   }
 
   /* ---------- смена сцен ---------- */
+  function bumpHi() {
+    if (state.score > state.hi) {
+      state.hi = state.score;
+      state.newHi = true;
+      localStorage.setItem(BEST_KEY, String(state.hi));
+    }
+  }
   function startRun() {
     state.score = 0;
     state.stage = 1;
     state.lives = 3;
+    state.continues = 3;
     state.baskets = 0;
     state.combo = 0;
     state.onFire = false;
@@ -227,6 +256,9 @@
     state.popups = [];
     state.parts = [];
     state.clearT = -1;
+    state.hoopPhase = 0;
+    state.hoopOff.dx = 0;
+    state.hoopOff.dy = 0;
     state.aim.down = false;
     state.aim.power = 0;
     state.scene = "intro";
@@ -244,6 +276,12 @@
   function stageClear() {
     state.lastBonus = 500 + state.lives * 100;
     state.score += state.lastBonus;
+    state.lifeGained = state.lives < 3;
+    if (state.lifeGained) {
+      state.lives++;
+      sfx.oneUp();
+    }
+    bumpHi();
     state.scene = "clear";
     state.sceneT = 0;
     state.ball = null;
@@ -259,19 +297,15 @@
     state.scene = "over";
     state.sceneT = 0;
     state.contShown = 9;
-    state.lastTick = -1;
     state.ball = null;
     state.aim.down = false;
-    if (state.score > state.hi) {
-      state.hi = state.score;
-      state.newHi = true;
-      localStorage.setItem(BEST_KEY, String(state.hi));
-    }
+    bumpHi();
     sfx.over();
   }
   function continueRun() {
+    if (state.continues <= 0) { toTitle(); return; }
+    state.continues--;
     state.lives = 3;
-    state.newHi = false;
     state.ball = null;
     state.scene = "intro";
     state.sceneT = 0;
@@ -284,7 +318,7 @@
     state.aim.down = false;
   }
 
-  /* ---------- бросок/физика ---------- */
+  /* ---------- бросок и физика ---------- */
   function shoot() {
     const g = geom();
     const h = hand();
@@ -293,8 +327,10 @@
       x: h.x, y: h.y,
       vx: Math.cos(state.aim.ang) * v,
       vy: Math.sin(state.aim.ang) * v,
-      r: g.ballR, rot: 0,
-      scored: false, rimTouched: false, restT: 0, age: 0,
+      r: g.ballR, rot: 0, age: 0,
+      scored: false, scoredAt: 0,
+      rimTouched: false, boardTouched: false,
+      restT: 0,
     };
     state.aim.down = false;
     state.aim.power = 0;
@@ -314,17 +350,17 @@
         popup("ON FIRE!!", g.px, g.groundY - 150 * S, "#ff5147");
         burst(g.px, g.groundY - 80 * S, "#ffd166", 22, 170 * S);
       }
-    } else {
-      state.combo = 0;
     }
+    // рим не сбрасывает комбо — только промах
     const base = swish ? 300 : 100;
     const pts = state.onFire ? base * 2 : base;
     state.score += pts;
-    popup((state.onFire ? pts : swish ? "300!" : "+100"), g.hoopX, g.rimY - 52 * S, swish ? "#ffd166" : "#7bf1a8");
-    popup(swish ? rnd(SCORE_SWISH) : rnd(SCORE_RIM), g.hoopX, g.rimY - 52 * S - 22 * S, "#fff");
+    popup(swish ? "SWISH! " + pts : "+" + pts, g.hoopX, g.rimY - 52 * S, swish ? "#ffd166" : "#7bf1a8");
+    if (!swish) popup(rnd(SCORE_RIM), g.hoopX, g.rimY - 52 * S - 22 * S, "#fff");
     burst(g.hoopX, g.rimY, swish ? "#ffd166" : "#7bf1a8", swish ? 30 : 16, 190 * S);
     if (swish) burst(g.hoopX, g.rimY, "#7bf1ff", 14, 150 * S);
     swish ? sfx.scoreSwish() : sfx.scoreRim();
+    bumpHi();
     if (state.baskets >= needFor(state.stage)) {
       state.clearT = 0.9;
       sfx.clear();
@@ -333,11 +369,18 @@
 
   function onMiss() {
     if (state.clearT >= 0) return; // стадия уже пройдена
+    const g = geom();
+    if (state.stage === 1) {
+      // прогрев: на первой стадии промахи не отнимают жизни
+      state.combo = 0;
+      popup("РАЗОГРЕВ", g.px, g.groundY - 150 * S, "#7bf1a8");
+      return;
+    }
     state.combo = 0;
     state.onFire = false;
     state.lives--;
-    const g = geom();
-    popup(rnd(MISS), g.hoopX, g.rimY - 52 * S, "#8a8a99");
+    const why = state.ball && state.ball.rimTouched ? "ОБОД!" : rnd(MISS);
+    popup(why, g.hoopX, g.rimY - 52 * S, "#8a8a99");
     if (state.lives <= 0) {
       gameOver();
     } else {
@@ -345,47 +388,46 @@
     }
   }
 
-  function stepBall(b, dt) {
+  // один физический подшаг (полушаг STEP/2 — защита от туннелирования)
+  function subStep(b, h) {
     const g = geom();
     const prevY = b.y;
-    b.age += dt;
-    b.vy += G * dt;
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    b.rot += (b.vx * dt) / b.r;
-
-    if (state.onFire && Math.random() < 0.6) {
-      state.parts.push({
-        x: b.x + (Math.random() * 8 - 4), y: b.y + (Math.random() * 8 - 4),
-        vx: -b.vx * 0.05, vy: -40 * S - Math.random() * 30 * S,
-        t: 0, life: 0.3 + Math.random() * 0.2,
-        color: Math.random() < 0.5 ? "#ffd166" : "#ff5147", s: 1,
-      });
-    }
+    b.age += h;
+    b.vy += G * h;
+    b.x += b.vx * h;
+    b.y += b.vy * h;
+    b.rot += (b.vx * h) / b.r;
 
     if (b.y + b.r > g.groundY) {
       b.y = g.groundY - b.r;
       if (Math.abs(b.vy) > 90) sfx.bounce();
-      b.vy = -b.vy * 0.55;
-      b.vx *= 0.78;
-      if (Math.abs(b.vy) < 60) b.vy = 0;
+      b.vy = -b.vy * 0.42;
+      b.vx *= 0.68;
+      if (Math.abs(b.vy) < 110) b.vy = 0;
     }
     if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.6; }
     if (b.x + b.r > iw) { b.x = iw - b.r; b.vx = -Math.abs(b.vx) * 0.6; }
     if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy) * 0.6; }
 
+    // щит (обе стороны)
     const boardX = g.hoopX + g.rimR + 2;
-    const boardW = g.boardW;
     const boardTop = g.rimY - 52 * S;
     const boardBot = g.rimY + 10 * S;
-    if (b.vx > 0 && b.x + b.r > boardX && b.x - b.r < boardX + boardW && b.y > boardTop && b.y < boardBot) {
+    if (b.vx > 0 && b.x + b.r > boardX && b.x - b.r < boardX + g.boardW && b.y > boardTop && b.y < boardBot) {
       b.x = boardX - b.r;
       b.vx = -Math.abs(b.vx) * 0.55;
+      b.boardTouched = true;
+      sfx.bounce();
+    } else if (b.vx < 0 && b.x + b.r > boardX && b.x - b.r < boardX + g.boardW && b.y > boardTop && b.y < boardBot) {
+      b.x = boardX + g.boardW + b.r;
+      b.vx = Math.abs(b.vx) * 0.55;
+      b.boardTouched = true;
       sfx.bounce();
     }
 
+    // штанги обода
     for (const sx of [-1, 1]) {
-      const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = Math.max(2, 3.5 * S);
+      const cx = g.hoopX + sx * g.rimR, cy = g.rimY, pr = Math.max(2, 2.5 * S);
       const dx = b.x - cx, dy = b.y - cy;
       const d = Math.hypot(dx, dy);
       if (d < b.r + pr && d > 0) {
@@ -394,32 +436,48 @@
         b.y = cy + ny * (b.r + pr);
         const vn = b.vx * nx + b.vy * ny;
         if (vn < 0) {
-          b.vx -= 1.7 * vn * nx;
-          b.vy -= 1.7 * vn * ny;
+          b.vx -= 1.35 * vn * nx;
+          b.vy -= 1.35 * vn * ny;
           b.rimTouched = true;
           sfx.rim();
         }
       }
     }
 
+    // пролёт через кольцо сверху вниз
     if (!b.scored && prevY < g.rimY && b.y >= g.rimY && Math.abs(b.x - g.hoopX) < g.rimR - 4 && b.vy > 0) {
       b.scored = true;
-      onScore(!b.rimTouched);
+      b.scoredAt = state.t;
+      onScore(!b.rimTouched && !b.boardTouched);
     }
+  }
 
-    const onFloor = Math.abs(b.y + b.r - g.groundY) < 1 && b.vy === 0;
-    if (onFloor && Math.hypot(b.vx, b.vy) < 40) {
-      b.restT += dt;
-      if (b.restT > 0.45) {
-        if (!b.scored) onMiss();
-        state.ball = null;
-      }
-    } else {
-      b.restT = 0;
+  function stepBall(b, fdt) {
+    const g = geom();
+    // пламя ON FIRE
+    if (state.onFire && Math.random() < fdt * 30) {
+      state.parts.push({
+        x: b.x + (Math.random() * 8 - 4), y: b.y + (Math.random() * 8 - 4),
+        vx: -b.vx * 0.05, vy: -40 * S - Math.random() * 30 * S,
+        t: 0, life: 0.3 + Math.random() * 0.2,
+        color: Math.random() < 0.5 ? "#ffd166" : "#ff5147", s: 1,
+      });
     }
-    if (b.age > 6) {
-      if (!b.scored) onMiss();
-      state.ball = null;
+    subStep(b, fdt / 2);
+    if (state.ball) subStep(b, fdt / 2);
+
+    // попадание: мяч убираем быстро, не ждём отскоков
+    if (b.scored && state.t - b.scoredAt > 0.6) { state.ball = null; return; }
+    // промах: как только мяч успокоился (или слишком долго)
+    const onFloor = Math.abs(b.y + b.r - g.groundY) < 1 && b.vy === 0;
+    if (!b.scored) {
+      if (onFloor && Math.hypot(b.vx, b.vy) < 40) {
+        b.restT += fdt;
+        if (b.restT > 0.25) { onMiss(); state.ball = null; return; }
+      } else {
+        b.restT = 0;
+      }
+      if (b.age > 3.2) { onMiss(); state.ball = null; return; }
     }
   }
 
@@ -433,13 +491,16 @@
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
     if (state.scene === "title") { startRun(); return; }
+    if (state.scene === "intro") { state.scene = "play"; state.sceneT = 0; return; }
+    if (state.scene === "clear") { nextStage(); return; }
     if (state.scene === "continue") { continueRun(); return; }
     if (state.scene === "over") return;
-    if (state.scene !== "play") return;
+    // play
     e.preventDefault();
-    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     updateAim(e);
-    if (!state.ball && state.clearT < 0) {
+    const canShoot = !state.ball || state.ball.scored;
+    if (canShoot && state.clearT < 0 && !state.aim.down) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       state.aim.down = true;
       state.aim.power = 0;
     }
@@ -448,7 +509,7 @@
     if (state.scene === "play") updateAim(e);
   });
   function release(e) {
-    if (state.scene === "play" && state.aim.down && !state.ball) {
+    if (state.scene === "play" && state.aim.down) {
       updateAim(e);
       shoot();
     }
@@ -458,7 +519,18 @@
   window.addEventListener("pointercancel", () => { state.aim.down = false; });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  restartBtn.addEventListener("click", () => { ensureAudio(); toTitle(); });
+  let resetArmed = -10;
+  restartBtn.addEventListener("click", () => {
+    ensureAudio();
+    if (state.scene === "play" && state.t - resetArmed > 2) {
+      resetArmed = state.t;
+      const g = geom();
+      popup("СБРОС? НАЖМИ ЕЩЁ РАЗ", iw / 2, Math.max(30, g.rimY - 90 * S), "#ffd166");
+      return;
+    }
+    bumpHi();
+    toTitle();
+  });
   muteBtn.addEventListener("click", () => {
     ensureAudio();
     state.muted = !state.muted;
@@ -516,7 +588,6 @@
     ctx.moveTo(g.hoopX + kw, g.groundY); ctx.lineTo(g.hoopX + kw, g.rimY + 34 * S);
     ctx.arc(g.hoopX, g.rimY + 34 * S, kw, Math.PI, 0);
     ctx.stroke();
-    // прожектор за кольцом
     for (let i = 0; i < 4; i++) {
       const t = i / 4;
       ctx.fillStyle = `rgba(216,31,26,${0.10 * (1 - t)})`;
@@ -592,7 +663,6 @@
     ctx.lineWidth = 2;
     ctx.strokeRect(jx, jy, jw, jh);
     px(jx, jy + jh - 4 * S, jw, 2 * S, "#f5f5f5");
-    ctx.fillStyle = "#fff";
     text("23", x, y - 51 * S, 9 * S, "#fff", { shadow: null });
     ctx.fillStyle = skin;
     ctx.beginPath(); ctx.arc(x, y - 92 * S, 12 * S, 0, Math.PI * 2); ctx.fill();
@@ -629,25 +699,33 @@
     px(x - r * 0.45, y - r * 0.5, Math.max(1, r * 0.25), Math.max(1, r * 0.25), "rgba(255,255,255,0.7)");
   }
 
-  function drawTrajectory() {
-    if (state.scene !== "play" || !state.aim.down || state.ball) return;
+  // превью совпадает с физикой: тот же фиксированный шаг
+  function simulateArc(v, drawEvery, color, maxSteps) {
     const g = geom();
     const h = hand();
-    const v = perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power);
     let x = h.x, y = h.y, vx = Math.cos(state.aim.ang) * v, vy = Math.sin(state.aim.ang) * v;
     const d = Math.max(1, Math.round(1.6 * S));
-    for (let i = 0; i < 34; i++) {
-      const dt = 0.045;
-      vy += G * dt;
-      x += vx * dt;
-      y += vy * dt;
+    for (let i = 0; i < (maxSteps || 264); i++) {
+      vy += G * STEP;
+      x += vx * STEP;
+      y += vy * STEP;
       if (y > g.groundY - g.ballR) break;
-      if (i % 3 === 0) px(x, y, d, d, "rgba(255,255,255,0.4)");
+      if (i % drawEvery === 0) px(x, y, d, d, color);
     }
   }
 
+  function drawTrajectory() {
+    if (state.scene !== "play" || !state.aim.down) return;
+    const tutorial = state.stage === 1 && state.baskets === 0;
+    if (tutorial) {
+      // зелёная «идеальная» дуга — обучение на первом броске
+      simulateArc(perfectSpeed(state.aim.ang), 8, "rgba(123,241,168,0.6)");
+    }
+    simulateArc(perfectSpeed(state.aim.ang) * (0.72 + 0.38 * state.aim.power), 4, "rgba(255,255,255,0.4)");
+  }
+
   function drawPowerBar(g) {
-    if (state.scene !== "play" || !state.aim.down || state.ball) return;
+    if (state.scene !== "play" || !state.aim.down) return;
     const cells = 10;
     const cw = Math.max(3, 4.5 * S), ch = Math.max(4, 7 * S);
     const x0 = g.px - (cells * cw) / 2, y0 = g.groundY - 128 * S;
@@ -656,6 +734,12 @@
     for (let i = 0; i < cells; i++) {
       const on = i < filled;
       px(x0 + i * cw, y0, cw - 1, ch, !on ? "#26263a" : i < 5 ? "#7bf1a8" : i < 8 ? "#ffd166" : "#ff5147");
+    }
+    if (state.stage === 1 && state.baskets === 0) {
+      // зелёная зона «идеальной» мощности на обучении
+      ctx.strokeStyle = "#7bf1a8";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0 + 7 * cw - 1, y0 - 2, cw + 1, ch + 4);
     }
   }
 
@@ -672,10 +756,13 @@
   function drawPlayHUD(g) {
     const f = Math.max(5, Math.round(5 * S));
     text("SCORE " + pad(state.score), 4, 10, f, "#ffd166", { align: "left" });
-    text("HI " + pad(Math.max(state.hi, state.score)), iw / 2, 10, f, "#7bf1ff");
+    text("HI " + pad(state.hi), iw / 2, 10, f, "#7bf1ff");
     text("STAGE " + pad2(state.stage), iw - 4, 10, f, "#fff", { align: "right" });
     text("КОРЗИН " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
     for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives);
+    const hy = 16 + 12 * S + 10;
+    if (state.onFire) text("ON FIRE x2", 4, hy, f, "#ff5147", { align: "left" });
+    else if (state.combo > 0) text("COMBO " + state.combo + "/3", 4, hy, f, "#ffd166", { align: "left" });
   }
 
   function drawPopups(dt) {
@@ -733,6 +820,7 @@
     text("STAGE CLEAR!", cx, ih * 0.36, Math.min(iw * 0.08, 16), "#7bf1a8", { shadow: "#0a3a20" });
     text("БОНУС " + state.lastBonus, cx, ih * 0.5, 10, "#ffd166");
     for (let i = 0; i < 3; i++) drawHeart(cx - 3 * 18 * S + i * 18 * S + (18 * S - 14 * S) / 2, ih * 0.6, i < state.lives);
+    if (state.lifeGained) text("+1 ЖИЗНЬ", cx, ih * 0.6 + 16 * S, 7, "#7bf1a8");
     text("SCORE " + pad(state.score), cx, ih * 0.72, 7, "#fff");
   }
 
@@ -756,7 +844,8 @@
     text("CONTINUE?", cx, ih * 0.28, Math.min(iw * 0.09, 16), "#fff", { shadow: "#d81f1a" });
     text(String(n), cx, ih * 0.55, Math.min(iw * 0.2, 40), "#ffd166", { shadow: "#d81f1a" });
     if (blink()) text("НАЖМИ, ЧТОБЫ ПРОДОЛЖИТЬ", cx, ih * 0.74, 7, "#7bf1a8");
-    text("SCORE " + pad(state.score), cx, ih * 0.86, 7, "#fff");
+    text("SCORE " + pad(state.score), cx, ih * 0.82, 7, "#fff");
+    text("CONTINUE x " + state.continues, cx, ih * 0.9, 6, "#8a8a99");
   }
 
   function drawPlay(g, dt) {
@@ -775,47 +864,60 @@
     drawPlayHUD(g);
   }
 
-  /* ---------- главный цикл ---------- */
-  let last = performance.now();
-  function frame(now) {
-    const dt = Math.min(0.033, (now - last) / 1000);
-    last = now;
-    state.t += dt;
-
+  /* ---------- детерминированный игровой цикл ---------- */
+  function update(fdt) {
     if (state.scene === "play") {
-      // движение кольца по стадии
-      state.hoopPhase += dt * (0.8 + state.stage * 0.12);
-      const amp = state.stage >= 2 ? Math.min((10 + state.stage * 3) * S, 38 * S) : 0;
-      const ax = state.stage >= 4 ? Math.min((6 + state.stage * 2) * S, 22 * S) : 0;
-      state.hoopOff.dy = Math.sin(state.hoopPhase) * amp;
-      state.hoopOff.dx = Math.sin(state.hoopPhase * 0.63) * ax;
-      // геймплей
-      if (state.aim.down && !state.ball && state.clearT < 0) {
-        state.aim.power = Math.min(1, state.aim.power + dt / 0.75);
+      // движение кольца по стадиям
+      state.hoopPhase += fdt * (0.8 + state.stage * 0.12);
+      const ax = state.stage >= 2 ? Math.min((6 + state.stage * 2) * S, 20 * S) : 0;
+      const base = rimYBase();
+      const ampY = state.stage >= 3
+        ? clamp((8 + state.stage * 2) * S, 0, Math.min(30 * S, base - 62 * S - 8))
+        : 0;
+      state.hoopOff.dx = -Math.abs(Math.sin(state.hoopPhase * 0.63)) * ax; // уходит влево — щит не вылезет
+      state.hoopOff.dy = Math.sin(state.hoopPhase) * ampY;
+
+      if (state.aim.down && state.clearT < 0) {
+        state.aim.power = Math.min(1, state.aim.power + fdt / 0.75);
       }
-      if (state.ball) stepBall(state.ball, dt);
+      if (state.ball) stepBall(state.ball, fdt);
       if (state.clearT >= 0) {
-        state.clearT -= dt;
+        state.clearT -= fdt;
         if (state.clearT < 0) stageClear();
       }
     } else if (state.scene === "intro") {
-      state.sceneT += dt;
-      if (state.sceneT > 1.7) { state.scene = "play"; state.sceneT = 0; }
+      state.sceneT += fdt;
+      if (state.sceneT > 1.5) { state.scene = "play"; state.sceneT = 0; }
     } else if (state.scene === "clear") {
-      state.sceneT += dt;
+      state.sceneT += fdt;
       if (state.sceneT > 2.3) nextStage();
     } else if (state.scene === "over") {
-      state.sceneT += dt;
-      if (state.sceneT > 2.4) { state.scene = "continue"; state.sceneT = 0; state.contShown = 9; }
+      state.sceneT += fdt;
+      if (state.sceneT > 2.4) {
+        if (state.continues > 0) { state.scene = "continue"; state.sceneT = 0; state.contShown = 9; }
+        else toTitle();
+      }
     } else if (state.scene === "continue") {
-      state.sceneT += dt;
+      state.sceneT += fdt;
       if (state.sceneT > 9.8) toTitle();
     } else if (state.scene === "title") {
-      state.sceneT += dt;
+      state.sceneT += fdt;
     }
-    if (state.netT > 0) state.netT = Math.max(0, state.netT - dt * 2.2);
-    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
+    if (state.netT > 0) state.netT = Math.max(0, state.netT - fdt * 2.2);
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - fdt);
+  }
 
+  let last = performance.now();
+  let acc = 0;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    state.t += dt;
+    acc = Math.min(acc + dt, 0.25);
+    while (acc >= STEP) {
+      update(STEP);
+      acc -= STEP;
+    }
     scheduleMusic();
 
     ctx.save();

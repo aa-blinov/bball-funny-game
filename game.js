@@ -13,6 +13,15 @@
   /* ---------- pixel rendering ---------- */
   let iw = 320, ih = 240, P = 4, S = 1;
   let stars = [];
+  // the HUD buttons own a strip at the bottom-right: text must stay clear of it
+  let hudBand = 34;
+  function measureHud() {
+    const hud = document.querySelector(".hud-buttons");
+    if (!hud) return;
+    const r = hud.getBoundingClientRect();
+    if (r.height > 0) hudBand = Math.round(r.height) + 12;
+  }
+
   function resize() {
     const oldIw = iw, oldIh = ih;
     const cw = wrap.clientWidth || window.innerWidth;
@@ -26,6 +35,7 @@
 // scale from height, capped at 1.05: a smaller player leaves air above the rim
 // for the vertical swing
     S = Math.max(0.55, Math.min(1.05, ih / 260));
+    measureHud();
     stars = [];
     const n = Math.round((iw * ih) / 700);
     const cols = ["#33334d", "#4d4d6e", "#6e3344", "#c9c9d2"];
@@ -1028,18 +1038,52 @@
   function drawTitle() {
     drawBg();
     const cx = iw / 2;
-    text("HI-SCORE " + pad(state.hi), cx, 16, 7, "#7bf1ff");
-    const big = Math.min(iw * 0.1, 24);
-    text("B-BALL", cx, ih * 0.26, big, "#ffd166", { shadow: "#d81f1a", font: FONT_DISPLAY });
-    text("FUNNY", cx, ih * 0.26 + big * 1.4, big, "#7bf1ff", { shadow: "#1d4ed8", font: FONT_DISPLAY });
-    drawBall(cx, ih * 0.5, Math.min(iw, ih) * 0.055, state.t * 1.5, false);
-    if (blink()) text("PUSH START BUTTON", cx, ih * 0.68, 8, "#fff");
-    text("MOUSE / FINGER TO AIM", cx, ih * 0.78, 6, "#8a8a99");
-    text("HOLD TO CHARGE, RELEASE TO SHOOT", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
-    text("3 SWISHES IN A ROW = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
-    text("H / EYE ICON: SHOT HINTS ON-OFF", cx, ih * 0.865, 5, "#8a8a99");
-    text("E / ENDLESS BUTTON: NO GAME OVER", cx, ih * 0.865 + 10 * S, 5, state.endless ? "#7bf1a8" : "#8a8a99");
-    text("© 1987 B-BALL COIN-OP", cx, ih * 0.94, 6, "#8a8a99");
+    text("HI-SCORE " + pad(state.hi), cx, 15, 7, "#7bf1ff");
+
+    // --- help block: one thing per row, laid out from the bottom up, so the
+    //     lines can never overlap whatever the shape of the screen is
+    let lines = [
+      ["MOUSE / FINGER TO AIM", "#e6e6f0"],
+      ["HOLD TO CHARGE, RELEASE TO SHOOT", "#e6e6f0"],
+      ["3 SWISHES IN A ROW = ON FIRE x2", "#ffb347"],
+      ["H: HINTS   E: ENDLESS", state.endless ? "#7bf1a8" : "#b6b6c8"],
+      ["© 1987 B-BALL COIN-OP", "#8f8fa2"],
+    ];
+    let hs = clamp(Math.round(iw / 34), 6, 8);
+    const widest = () => {
+      ctx.font = `${hs}px ${FONT_UI}`;
+      return Math.max(...lines.map((l) => ctx.measureText(l[0]).width));
+    };
+    while (hs > 5 && widest() > iw - 12) hs--;
+    const lineH = () => Math.round(hs * 1.7) + 3;
+    const blockMax = Math.max(30, ih * 0.36);
+    while (lines.length > 3 && lines.length * lineH() > blockMax) lines.pop();  // drop the copyright, then the keys
+    while (lines.length * lineH() > blockMax && hs > 5) hs--;
+    const hudCanvas = Math.round(hudBand * ih / Math.max(1, canvas.clientHeight || ih));
+    let y = ih - hudCanvas - 4;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      text(lines[i][0], cx, y, hs, lines[i][1]);
+      y -= lineH();
+    }
+    const helpTop = y + lineH();       // nothing may be drawn below this line
+
+    // --- marquee block, centred in the space the help block leaves free
+    const top = 24, bot = Math.max(top + 30, helpTop - 8);   // 24 clears the HI-SCORE row
+    const avail = bot - top;
+    let big = clamp(Math.round(Math.min(iw * 0.095, avail * 0.23)), 8, 26);
+    let ballR = clamp(Math.round(Math.min(iw, ih) * 0.055), 5, 14);
+    const groupH = () => big * 2.85 + ballR * 2 + (ballR ? 18 : 15) + hs;
+    if (groupH() > avail) ballR = Math.max(0, Math.round(ballR * 0.6));
+    if (groupH() > avail) ballR = 0;                       // the ball goes before the title shrinks
+    while (groupH() > avail && big > 8) big--;
+    const t0 = top + Math.max(0, (avail - groupH()) * 0.45);
+    const b1 = t0 + big, b2 = b1 + big * 1.35;
+    text("B-BALL", cx, b1, big, "#ffd166", { shadow: "#d81f1a", font: FONT_DISPLAY });
+    text("FUNNY", cx, b2, big, "#7bf1ff", { shadow: "#1d4ed8", font: FONT_DISPLAY });
+    const by = b2 + big * 0.5 + ballR + (ballR ? 3 : 0);
+    if (ballR) drawBall(cx, by, ballR, state.t * 1.5, false);
+    const startY = by + ballR + Math.max(9, hs + 4);
+    if (blink()) text("PUSH START BUTTON", cx, startY, Math.max(6, hs + 1), "#fff");
   }
 
   function drawIntro() {

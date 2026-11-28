@@ -201,13 +201,42 @@ body {
   font-family: var(--font-ui);
   font-size: clamp(6px, 1.7vw, 8px);
   color: #8a8a99;
-  text-align: center;
-  line-height: 1.8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  line-height: 1.6;
   flex: 1;
   min-width: 0;
 }
+/* endless mode switch: pixels, no glow unless it is on */
+.mode-btn {
+  font-family: var(--font-ui);
+  font-size: clamp(6px, 1.6vw, 7px);
+  letter-spacing: 0.08em;
+  line-height: 1;
+  padding: 3px 7px;
+  color: #8a8a99;
+  background: #100a1c;
+  border: 2px solid #38314f;
+  box-shadow: inset 0 0 0 1px #000, 0 2px 0 #000;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+.mode-btn:hover { color: #ffd166; border-color: #5d5480; }
+.mode-btn:focus-visible { outline: 2px solid #7bf1ff; outline-offset: 2px; }
+.mode-btn.on {
+  color: #7bf1a8;
+  border-color: #2f6b46;
+  text-shadow: 0 0 6px rgba(123, 241, 168, 0.55);
+}
 @media (max-width: 480px) {
   .deck .copy { display: none; }
+  .mode-btn { font-size: 8px; padding: 6px 12px; }   /* bigger tap target on phones */
+  .deck { padding-bottom: 6px; }
   .hud-buttons { gap: 5px; }
   .icon-btn { width: 30px; height: 30px; opacity: 0.85; }
   .icon-btn .ico { width: 19px; height: 19px; }

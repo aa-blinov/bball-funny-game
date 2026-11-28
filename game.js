@@ -8,6 +8,7 @@
   const musicBtn = document.getElementById("musicBtn");
   const hintBtn = document.getElementById("hintBtn");
   const restartBtn = document.getElementById("restartBtn");
+  const endlessBtn = document.getElementById("endlessBtn");
 
   /* ---------- pixel rendering ---------- */
   let iw = 320, ih = 240, P = 4, S = 1;
@@ -65,6 +66,7 @@
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
   const HINTS_KEY = "bball-funny-hints";
+  const ENDLESS_KEY = "bball-funny-endless";
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const pad = (n, l = 6) => String(n).padStart(l, "0");
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -123,6 +125,8 @@
     muted: localStorage.getItem(MUTE_KEY) === "1",
     musicOn: localStorage.getItem(MUSIC_KEY) !== "0",
     hints: localStorage.getItem(HINTS_KEY) !== "0",   // trajectory preview + perfect power zone
+    endless: localStorage.getItem(ENDLESS_KEY) === "1",// no game over: misses never cost a life
+    anim: null,                                        // shot pose animation
   };
   // button state is drawn by pixel icons (CSS class .off), no emoji
   function syncIconButtons() {
@@ -349,6 +353,16 @@
     const h = hand();
     // plateau: even a panicky full charge gives a slight overshoot, not a guaranteed miss
     const v = perfectSpeed(state.aim.ang) * (0.82 + 0.24 * state.aim.power);
+    state.anim = { t: 0, dur: 0.34 };          // arm follow-through + hop
+    for (let i = 0; i < 7; i++) {              // release sparks
+      state.parts.push({
+        x: h.x, y: h.y,
+        vx: Math.cos(state.aim.ang) * (90 + Math.random() * 110) + (Math.random() * 40 - 20),
+        vy: Math.sin(state.aim.ang) * (90 + Math.random() * 110) + (Math.random() * 40 - 20),
+        t: 0, life: 0.22 + Math.random() * 0.16,
+        color: Math.random() < 0.5 ? "#ffd166" : "#f5842a", s: Math.max(2, Math.round(1.6 * S)),
+      });
+    }
     state.ball = {
       x: h.x, y: h.y,
       vx: Math.cos(state.aim.ang) * v,
@@ -404,11 +418,13 @@
     }
     state.combo = 0;
     state.onFire = false;
-    state.lives--;
+    if (!state.endless) state.lives--;
     const why = state.ball && state.ball.rimTouched ? "RIM!" : rnd(MISS);
     popup(why, g.hoopX, g.rimY - 52 * S, "#8a8a99");
     if (state.lives <= 0) {
       gameOver();
+    } else if (state.endless) {
+      tone(160, 0.16, "square", 0.07, 0, 110);   // soft "still alive" blip
     } else {
       tone(200, 0.2, "triangle", 0.1, 0, 90);
     }
@@ -580,8 +596,21 @@
     syncIconButtons();
   }
   hintBtn.addEventListener("click", toggleHints);
+  function syncEndlessBtn() {
+    endlessBtn.classList.toggle("on", state.endless);
+    endlessBtn.setAttribute("aria-pressed", String(state.endless));
+  }
+  function toggleEndless() {
+    state.endless = !state.endless;
+    localStorage.setItem(ENDLESS_KEY, state.endless ? "1" : "0");
+    syncEndlessBtn();
+    tone(state.endless ? 880 : 440, 0.09, "square", 0.08);
+  }
+  endlessBtn.addEventListener("click", () => { ensureAudio(); toggleEndless(); });
+  syncEndlessBtn();
   window.addEventListener("keydown", (e) => {
     if (e.key === "h" || e.key === "H") toggleHints();
+    if (e.key === "e" || e.key === "E") toggleEndless();
   });
 
   /* ---------- drawing ---------- */
@@ -793,21 +822,33 @@
     const shoe = "#f7f7fb", sole = "#a8aec6", sock = "#e8e8f2";
     const hair = "#2e1b12";
 
-    // B(cx, cy, w, h, colour) — rect in cells, cy counted up from the feet
-    const B = (cx, cy, w, h, col) => px(x + cx * c, y + cy * c, w * c, h * c, col);
+    // --- pose: squat while charging, hop + follow-through right after the release
+    const charge = state.aim.down ? state.aim.power : 0;
+    const anim = state.anim;
+    const ap = anim ? clamp(anim.t / anim.dur, 0, 1) : 1;
+    const hop = anim ? Math.sin(Math.PI * ap) * 7 * S : 0;
+    const feetY = y - hop;                       // the feet leave the floor on the hop
+    const squat = charge * 2.2 * S;              // body sinks while the shot charges
+    const dCells = squat / c;
 
-    // --- shadow under the feet
+    // B = body part (follows hop + squat), L = anchored at the feet
+    const B = (cx, cy, w, h, col) => px(x + cx * c, feetY + (cy + dCells) * c, w * c, h * c, col);
+    const L = (cx, cy, w, h, col) => px(x + cx * c, feetY + cy * c, w * c, h * c, col);
+
+    // --- shadow under the feet: shrinks as the player lifts off
+    const shScale = 1 - (hop / (7 * S)) * 0.35;
     ctx.fillStyle = "rgba(0,0,0,0.35)";
-    ctx.beginPath(); ctx.ellipse(x, y + 1 * S, 11 * S, 3 * S, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y + 1 * S, 11 * S * shScale, 3 * S * shScale, 0, 0, Math.PI * 2); ctx.fill();
 
     // --- shoes + soles
-    B(-7, -4, 6, 3, shoe);  B(1, -4, 6, 3, shoe);
-    B(-7, -1, 6, 1, sole);  B(1, -1, 6, 1, sole);
+    L(-7, -4, 6, 3, shoe);  L(1, -4, 6, 3, shoe);
+    L(-7, -1, 6, 1, sole);  L(1, -1, 6, 1, sole);
     // --- socks
-    B(-5, -8, 4, 4, sock);  B(1, -8, 4, 4, sock);
-    // --- shins
-    B(-5, -16, 4, 8, skin); B(1, -16, 4, 8, skin);
-    B(-5, -16, 1, 8, skinDark); B(4, -16, 1, 8, skinDark);
+    L(-5, -8, 4, 4, sock);  L(1, -8, 4, 4, sock);
+    // --- shins: shorten as the player crouches
+    const shinTop = -16 + dCells, shinH = Math.max(0.6, 8 - dCells);
+    L(-5, shinTop, 4, shinH, skin); L(1, shinTop, 4, shinH, skin);
+    L(-5, shinTop, 1, shinH, skinDark); L(4, shinTop, 1, shinH, skinDark);
     // --- shorts
     B(-6, -22, 12, 6, shorts);
     B(-1, -22, 2, 6, shortsDark);
@@ -835,23 +876,36 @@
     B(2, -46, 1, 1, hair);
     B(1, -48, 3, 1, hair);
     // --- number on the chest
-    text("23", x, y - 58 * S, 8 * S, trim, { shadow: null });
+    text("23", x, feetY - 58 * S + squat, 8 * S, trim, { shadow: null });
 
-    // --- arm: chunky pixel steps from the shoulder to the aiming hand
-    const h = hand();
-    const ax = x + 5 * S, ay = y - 78 * S;
+    // --- arm: chunky pixel steps from the shoulder to the hand
+    const h = hand();                              // physics anchor, keeps aiming exact
+    const shX = x, shY = feetY - 82 * S + squat;    // shoulder follows hop + squat
+    let handX = h.x, handY = h.y;
+    if (anim) {                                     // follow-through: hand flicks up and out
+      const flick = Math.sin(Math.PI * Math.min(1, ap * 1.35));
+      const ang = state.aim.ang - 0.34 * flick;
+      const len = 46 * S * (1 + 0.12 * flick);
+      handX = shX + Math.cos(ang) * len;
+      handY = shY + Math.sin(ang) * len;
+    }
+    const ax = shX + 5 * S, ay = shY + 4 * S;
     const steps = 22;
     const half = 1.5 * S;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const hx0 = ax + (h.x - ax) * t, hy0 = ay + (h.y - ay) * t;
+      const hx0 = ax + (handX - ax) * t, hy0 = ay + (handY - ay) * t;
       const w = half * (1.15 - 0.25 * t);          // taper towards the wrist
       px(hx0 - w, hy0 - w, w * 2, w * 2, t > 0.88 ? skinDark : skin);
     }
+    // --- fist at the end of the arm keeps the limb from reading as a stick
+    const fw = 2.4 * S;
+    px(handX - fw, handY - fw, fw * 2, fw * 2, skin);
+    px(handX - fw, handY + fw - 1 * S, fw * 2, 1.2 * S, skinDark);
 
     if (state.onFire) {
-      px(x - 20 * S, y - 122 * S, 40 * S, 8 * S, "#ff5147");
-      text("HOT", x, y - 115 * S, 7 * S, "#ffd166", { shadow: null });
+      px(x - 20 * S, feetY - 122 * S, 40 * S, 8 * S, "#ff5147");
+      text("HOT", x, feetY - 115 * S, 7 * S, "#ffd166", { shadow: null });
     }
   }
 
@@ -918,12 +972,12 @@
     }
   }
 
-  function drawHeart(x, y, filled) {
+  function drawHeart(x, y, filled, onColor) {
     const H = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
     const c = 2 * S;
     for (let r = 0; r < H.length; r++) {
       for (let q = 0; q < 7; q++) {
-        if (H[r][q] === "1") px(x + q * c, y + r * c, c, c, filled ? "#ff5147" : "#3a3a4d");
+        if (H[r][q] === "1") px(x + q * c, y + r * c, c, c, filled ? (onColor || "#ff5147") : "#3a3a4d");
       }
     }
   }
@@ -934,10 +988,16 @@
     text("HI " + pad(state.hi), iw / 2, 10, f, "#7bf1ff");
     text("STAGE " + pad2(state.stage), iw - 4, 10, f, "#fff", { align: "right" });
     text("BASKETS " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
-    for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives);
+    const heartCol = state.endless ? "#ffd166" : "#ff5147";
+    for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives, heartCol);
     const hy = 16 + 12 * S + 10;
-    if (state.onFire) text("ON FIRE x2", 4, hy, f, "#ff5147", { align: "left" });
-    else if (state.combo > 0) text("COMBO " + state.combo + "/3", 4, hy, f, "#ffd166", { align: "left" });
+    let ty = hy;
+    if (state.endless) {
+      text("ENDLESS", 4, ty, f, "#7bf1a8", { align: "left" });
+      ty += f + 5;
+    }
+    if (state.onFire) text("ON FIRE x2", 4, ty, f, "#ff5147", { align: "left" });
+    else if (state.combo > 0) text("COMBO " + state.combo + "/3", 4, ty, f, "#ffd166", { align: "left" });
   }
 
   function drawPopups(dt) {
@@ -977,7 +1037,8 @@
     text("MOUSE / FINGER TO AIM", cx, ih * 0.78, 6, "#8a8a99");
     text("HOLD TO CHARGE, RELEASE TO SHOOT", cx, ih * 0.78 + 12 * S, 6, "#8a8a99");
     text("3 SWISHES IN A ROW = ON FIRE x2", cx, ih * 0.78 + 24 * S, 6, "#ff9d2e");
-    text("H / EYE ICON: SHOT HINTS ON-OFF", cx, ih * 0.87, 5, "#8a8a99");
+    text("H / EYE ICON: SHOT HINTS ON-OFF", cx, ih * 0.865, 5, "#8a8a99");
+    text("E / ENDLESS BUTTON: NO GAME OVER", cx, ih * 0.865 + 10 * S, 5, state.endless ? "#7bf1a8" : "#8a8a99");
     text("© 1987 B-BALL COIN-OP", cx, ih * 0.94, 6, "#8a8a99");
   }
 
@@ -1061,6 +1122,10 @@
       if (state.aim.down && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
         // power grows only after the finger/cursor settles: aiming does not eat the charge
         state.aim.power = Math.min(1, state.aim.power + fdt / 0.75);
+      }
+      if (state.anim) {
+        state.anim.t += fdt;
+        if (state.anim.t >= state.anim.dur) state.anim = null;
       }
       if (state.ball) stepBall(state.ball, fdt);
       if (state.clearT >= 0) {

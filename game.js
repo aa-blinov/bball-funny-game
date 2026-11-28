@@ -782,38 +782,76 @@
     px(g.hoopX + g.rimR, g.rimY - 1.5 * S, g.boardW * 0.55, 3 * S, "#ff7b45");
   }
 
+  // Pixel sprite: every shape is a whole number of cells, so the player keeps
+  // the same blocky pixel size as the court instead of smooth arcs.
   function drawPlayer(g) {
     const x = g.px, y = g.groundY;
-    const skin = "#e8b98a";
-    ctx.strokeStyle = "#1d2b53";
-    ctx.lineWidth = Math.max(3, 9 * S);
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(x - 6 * S, y - 34 * S); ctx.lineTo(x - 9 * S, y - 2 * S);
-    ctx.moveTo(x + 6 * S, y - 34 * S); ctx.lineTo(x + 10 * S, y - 2 * S);
-    ctx.stroke();
-    px(x - 18 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
-    px(x + 5 * S, y - 5 * S, 15 * S, 5 * S, "#f5f5f5");
-    const jw = 40 * S, jh = 46 * S, jx = x - jw / 2, jy = y - 78 * S;
-    px(jx, jy, jw, jh, "#d81f1a");
-    ctx.strokeStyle = "#f5f5f5";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(jx, jy, jw, jh);
-    px(jx, jy + jh - 4 * S, jw, 2 * S, "#f5f5f5");
-    text("23", x, y - 51 * S, 9 * S, "#fff", { shadow: null });
-    ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.arc(x, y - 92 * S, 12 * S, 0, Math.PI * 2); ctx.fill();
-    px(x - 12 * S, y - 100 * S, 24 * S, 4 * S, "#d81f1a");
+    const c = 2 * S;                                  // sprite cell
+    const skin = "#f0c090", skinDark = "#cf9a6b";
+    const jersey = "#d81f1a", jerseyDark = "#9e130f", trim = "#f7f7fb";
+    const shorts = "#22305c", shortsDark = "#18223f";
+    const shoe = "#f7f7fb", sole = "#a8aec6", sock = "#e8e8f2";
+    const hair = "#2e1b12";
+
+    // B(cx, cy, w, h, colour) — rect in cells, cy counted up from the feet
+    const B = (cx, cy, w, h, col) => px(x + cx * c, y + cy * c, w * c, h * c, col);
+
+    // --- shadow under the feet
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath(); ctx.ellipse(x, y + 1 * S, 11 * S, 3 * S, 0, 0, Math.PI * 2); ctx.fill();
+
+    // --- shoes + soles
+    B(-7, -4, 6, 3, shoe);  B(1, -4, 6, 3, shoe);
+    B(-7, -1, 6, 1, sole);  B(1, -1, 6, 1, sole);
+    // --- socks
+    B(-5, -8, 4, 4, sock);  B(1, -8, 4, 4, sock);
+    // --- shins
+    B(-5, -16, 4, 8, skin); B(1, -16, 4, 8, skin);
+    B(-5, -16, 1, 8, skinDark); B(4, -16, 1, 8, skinDark);
+    // --- shorts
+    B(-6, -22, 12, 6, shorts);
+    B(-1, -22, 2, 6, shortsDark);
+    B(-6, -22, 1, 6, trim); B(5, -22, 1, 6, trim);
+    B(-6, -16, 12, 1, shortsDark);                    // hem
+    // --- jersey
+    B(-6, -40, 12, 18, jersey);
+    B(-6, -40, 1, 18, trim); B(5, -40, 1, 18, trim);
+    B(-6, -23, 12, 1, jerseyDark);                    // waist shading
+    B(-2, -40, 4, 1, jerseyDark);                     // collar
+    // --- shoulders + neck
+    B(-5, -41, 4, 1, skin); B(1, -41, 4, 1, skin);
+    B(-1, -43, 2, 2, skin);
+    // --- head
+    B(-3, -52, 6, 1, skin);                           // crown
+    B(-4, -51, 8, 1, skin);
+    B(-4, -50, 8, 6, skin);                           // face block
+    B(-3, -44, 6, 1, skin);                           // chin
+    B(-4, -50, 1, 6, skinDark);                       // cheek shade
+    // --- hair + headband
+    B(-3, -52, 6, 1, hair);
+    B(-4, -49, 8, 2, jersey);
+    B(-4, -47, 1, 1, jersey); B(3, -47, 1, 1, jersey); // band tails
+    // --- eye and brow, facing the basket
+    B(2, -46, 1, 1, hair);
+    B(1, -48, 3, 1, hair);
+    // --- number on the chest
+    text("23", x, y - 58 * S, 8 * S, trim, { shadow: null });
+
+    // --- arm: chunky pixel steps from the shoulder to the aiming hand
     const h = hand();
-    ctx.strokeStyle = skin;
-    ctx.lineWidth = Math.max(3, 7 * S);
-    ctx.beginPath();
-    ctx.moveTo(x + 10 * S, y - 72 * S);
-    ctx.lineTo(h.x, h.y);
-    ctx.stroke();
+    const ax = x + 5 * S, ay = y - 78 * S;
+    const steps = 22;
+    const half = 1.5 * S;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const hx0 = ax + (h.x - ax) * t, hy0 = ay + (h.y - ay) * t;
+      const w = half * (1.15 - 0.25 * t);          // taper towards the wrist
+      px(hx0 - w, hy0 - w, w * 2, w * 2, t > 0.88 ? skinDark : skin);
+    }
+
     if (state.onFire) {
-      px(x - 20 * S, y - 118 * S, 40 * S, 8 * S, "#ff5147");
-      text("HOT", x, y - 111 * S, 7 * S, "#ffd166", { shadow: null });
+      px(x - 20 * S, y - 122 * S, 40 * S, 8 * S, "#ff5147");
+      text("HOT", x, y - 115 * S, 7 * S, "#ffd166", { shadow: null });
     }
   }
 

@@ -993,14 +993,36 @@
   }
 
   function drawPlayHUD(g) {
-    const f = Math.max(5, Math.round(5 * S));
-    text("SCORE " + pad(state.score), 4, 10, f, "#ffd166", { align: "left" });
-    text("HI " + pad(state.hi), iw / 2, 10, f, "#7bf1ff");
-    text("STAGE " + pad2(state.stage), iw - 4, 10, f, "#fff", { align: "right" });
-    text("BASKETS " + state.baskets + "/" + needFor(state.stage), iw - 4, 10 + f + 5, f, "#c9c9d2", { align: "right" });
+    // The canvas is low-res and blown up by the browser (a phone halves the
+    // resolution, ratio 2), so a glyph of N canvas pixels lands at N * ratio
+    // screen pixels. Size the HUD from that ratio instead of a fixed 5 px: on a
+    // narrow screen the top row used to come out 4 pixels tall. A narrow canvas
+    // has no room for three labels in one row, so there they stack 2x2.
+    const ratio = Math.max(1, canvas.clientWidth / Math.max(1, iw));
+    const narrow = iw < 220;
+    // At least 7 px: below that the Silkscreen glyph loses its cap to 3-4 pixel
+    // rows and the HUD stops reading, whatever the screen it lands on.
+    const f = clamp(Math.round(18 / ratio), 7, 9);
+    const top = f + 3;
+    const rowStep = f + 4;
+    let hudBottom;
+    if (narrow) {
+      text("SCORE " + pad(state.score), 4, top, f, "#ffd166", { align: "left" });
+      text("STAGE " + pad2(state.stage), iw - 4, top, f, "#fff", { align: "right" });
+      text("HI " + pad(state.hi), 4, top + rowStep, f, "#7bf1ff", { align: "left" });
+      text("BASKETS " + state.baskets + "/" + needFor(state.stage), iw - 4, top + rowStep, f, "#c9c9d2", { align: "right" });
+      hudBottom = top + rowStep;
+    } else {
+      text("SCORE " + pad(state.score), 4, top, f, "#ffd166", { align: "left" });
+      text("HI " + pad(state.hi), iw / 2, top, f, "#7bf1ff");
+      text("STAGE " + pad2(state.stage), iw - 4, top, f, "#fff", { align: "right" });
+      text("BASKETS " + state.baskets + "/" + needFor(state.stage), iw - 4, top + rowStep, f, "#c9c9d2", { align: "right" });
+      hudBottom = top;
+    }
     const heartCol = state.endless ? "#ffd166" : "#ff5147";
-    for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, 16, i < state.lives, heartCol);
-    const hy = 16 + 12 * S + 10;
+    const heartsY = narrow ? hudBottom + 8 : 16;
+    for (let i = 0; i < 3; i++) drawHeart(4 + i * 18 * S, heartsY, i < state.lives, heartCol);
+    const hy = heartsY + 12 * S + 10;
     let ty = hy;
     if (state.endless) {
       text("ENDLESS", 4, ty, f, "#7bf1a8", { align: "left" });

@@ -1118,12 +1118,20 @@
     if (state.stage >= 4) text("FASTER AND FARTHER!", cx, ih * 0.7 + 12 * S, 6, "#ff9d2e");
   }
 
+  // the three lives at the bottom of the clear screen, centred as a block: a
+  // heart is 7 cells of 2*S, and the row keeps the 18*S pitch of the HUD hearts
+  function drawHeartRow(cx, y, lives, onColor) {
+    const w = 14 * S, pitch = 18 * S;
+    const left = cx - (w + 2 * pitch) / 2;
+    for (let i = 0; i < 3; i++) drawHeart(left + i * pitch, y, i < lives, onColor);
+  }
+
   function drawClear() {
     drawBg();
     const cx = iw / 2;
     text("STAGE CLEAR!", cx, ih * 0.36, Math.min(iw * 0.08, 16), "#7bf1a8", { shadow: "#0a3a20", font: FONT_DISPLAY });
     text("BONUS " + state.lastBonus, cx, ih * 0.5, 10, "#ffd166");
-    for (let i = 0; i < 3; i++) drawHeart(cx - 3 * 18 * S + i * 18 * S + (18 * S - 14 * S) / 2, ih * 0.6, i < state.lives);
+    drawHeartRow(cx, ih * 0.6, state.lives);
     if (state.lifeGained) text("+1 LIFE", cx, ih * 0.6 + 16 * S, 7, "#7bf1a8");
     text("SCORE " + pad(state.score), cx, ih * 0.72, 7, "#fff");
   }

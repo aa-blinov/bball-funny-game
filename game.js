@@ -72,6 +72,9 @@
   /* ---------- constants ---------- */
   const G = 1500;
   const STEP = 1 / 120;          // fixed physics step — deterministic on any frame rate
+// a pointer that moved less than this (canvas px) is resting, not aiming:
+// touchscreens jitter by a fraction of a pixel while the finger lies still
+  const AIM_STILL = 1.5;
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
@@ -127,7 +130,7 @@
     combo: 0, onFire: false, newHi: false, lastBonus: 0, lifeGained: false,
     continues: 3,
     ball: null,
-    aim: { ang: -1.0, down: false, power: 0 },
+    aim: { ang: -1.0, down: false, power: 0, pt: null },
     lastAimMove: 0,
     popups: [], parts: [], netT: 0, shake: 0,
     clearT: -1, contShown: 9,
@@ -541,8 +544,16 @@
 // angle from a FIXED shoulder: the arm rotates with the aim,
 // so measuring from the hand creates a feedback loop (the aim jitters)
     const sx = g.px, sy = g.groundY - 82 * S;
+// A touchscreen reports pointermove for a finger that merely rests on the glass,
+// a pixel back and forth. Counting every event as "the player is still aiming"
+// kept the charge timer from ever expiring on a phone, so the power bar never
+// filled. Only a real move (more than AIM_STILL px) pauses the charge.
+    const prev = state.aim.pt;
+    if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y) > AIM_STILL) {
+      state.lastAimMove = state.t;
+      state.aim.pt = p;
+    }
     state.aim.ang = clamp(Math.atan2(p.y - sy, p.x - sx), -85 * DEG, -25 * DEG);
-    state.lastAimMove = state.t;
   }
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
@@ -559,6 +570,7 @@
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       state.aim.down = true;
       state.aim.power = 0;
+      state.aim.pt = null;         // a fresh touch starts its own "resting" clock
     }
   });
   canvas.addEventListener("pointermove", (e) => {

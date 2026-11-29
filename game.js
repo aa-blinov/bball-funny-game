@@ -75,6 +75,8 @@
 // a pointer that moved less than this (canvas px) is resting, not aiming:
 // touchscreens jitter by a fraction of a pixel while the finger lies still
   const AIM_STILL = 1.5;
+  const TAP_POWER = 0.06;        // slingshot pull below this is a tap, not a throw
+  const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)").matches : false;
   const BEST_KEY = "bball-funny-best";
   const MUTE_KEY = "bball-funny-muted";
   const MUSIC_KEY = "bball-funny-music";
@@ -130,7 +132,7 @@
     combo: 0, onFire: false, newHi: false, lastBonus: 0, lifeGained: false,
     continues: 3,
     ball: null,
-    aim: { ang: -1.0, down: false, power: 0, pt: null },
+    aim: { ang: -1.0, down: false, power: 0, pt: null, sling: false },
     lastAimMove: 0,
     popups: [], parts: [], netT: 0, shake: 0,
     clearT: -1, contShown: 9,
@@ -555,6 +557,20 @@
     }
     state.aim.ang = clamp(Math.atan2(p.y - sy, p.x - sx), -85 * DEG, -25 * DEG);
   }
+
+  // Where the slingshot gesture started, in canvas px.
+  let sling = null;
+  // A full-charge pull: a sixth of the screen width, so a thumb never has to
+  // travel to the far edge of a phone.
+  const dragFull = () => clamp(iw * 0.16, 26, 64);
+  function slingAim(e) {
+    const p = toGame(e);
+    const dx = p.x - sling.x0, dy = p.y - sling.y0;
+    const pull = Math.hypot(dx, dy);
+    state.aim.power = clamp(pull / dragFull(), 0, 1);
+    // a very short pull keeps the previous angle instead of snapping to noise
+    if (pull > 4) state.aim.ang = clamp(Math.atan2(dy, dx), -85 * DEG, -25 * DEG);
+  }
   canvas.addEventListener("pointerdown", (e) => {
     ensureAudio();
     if (state.scene === "title") { startRun(); return; }
@@ -564,28 +580,53 @@
     if (state.scene === "over") return;
     // play
     e.preventDefault();
-    updateAim(e);
     const canShoot = !state.ball || state.ball.scored;
+    if (e.pointerType !== "mouse") {
+      // Touch: a slingshot. The drag from where the finger landed gives both the
+      // direction and the strength, so nothing has to be held perfectly still,
+      // and the arm does not jump to the finger the moment it lands.
+      if (canShoot && state.clearT < 0 && !state.aim.down) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        const p = toGame(e);
+        sling = { x0: p.x, y0: p.y };
+        state.aim.down = true;
+        state.aim.sling = true;
+        state.aim.power = 0;
+      }
+      return;
+    }
+    updateAim(e);
     if (canShoot && state.clearT < 0 && !state.aim.down) {
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       state.aim.down = true;
+      state.aim.sling = false;
       state.aim.power = 0;
-      state.aim.pt = null;         // a fresh touch starts its own "resting" clock
+      state.aim.pt = null;         // a fresh press starts its own "resting" clock
     }
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (state.scene === "play") updateAim(e);
+    if (state.scene !== "play") return;
+    if (state.aim.down && state.aim.sling) { slingAim(e); return; }
+    updateAim(e);
   });
   function release(e) {
 // the pointer has not moved since the last event: keep the angle,
 // otherwise the arm shifts and the shot leaves off the aimed arc
     if (state.scene === "play" && state.aim.down) {
+      // a tap on a touchscreen is not a throw: without a real pull nothing flies
+      if (state.aim.sling && state.aim.power < TAP_POWER) {
+        state.aim.down = false;
+        state.aim.power = 0;
+        sling = null;
+        return;
+      }
       shoot();
     }
     state.aim.down = false;
+    sling = null;
   }
   window.addEventListener("pointerup", release);
-  window.addEventListener("pointercancel", () => { state.aim.down = false; });
+  window.addEventListener("pointercancel", () => { state.aim.down = false; sling = null; });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   let resetArmed = -10;
@@ -1077,10 +1118,10 @@
     // --- help block: one thing per row, laid out from the bottom up, so the
     //     lines can never overlap whatever the shape of the screen is
     let lines = [
-      ["MOUSE / FINGER TO AIM", "#e6e6f0"],
-      ["HOLD TO CHARGE, RELEASE TO SHOOT", "#e6e6f0"],
+      [coarse ? "SWIPE FROM THE BALL TO SHOOT" : "MOUSE / FINGER TO AIM", "#e6e6f0"],
+      [coarse ? "THE LONGER THE SWIPE, THE HARDER" : "HOLD TO CHARGE, RELEASE TO SHOOT", "#e6e6f0"],
       ["3 SWISHES IN A ROW = ON FIRE x2", "#ffb347"],
-      ["H: HINTS   E: ENDLESS", state.endless ? "#7bf1a8" : "#b6b6c8"],
+      [coarse ? "? ICON = HINTS   ENDLESS BELOW" : "H: HINTS   E: ENDLESS", state.endless ? "#7bf1a8" : "#b6b6c8"],
       ["© 1987 B-BALL COIN-OP", "#8f8fa2"],
     ];
     let hs = clamp(Math.round(iw / 34), 6, 8);
@@ -1205,8 +1246,9 @@
       const swing = Math.sin(state.hoopPhase);
       state.hoopOff.dy = swing >= 0 ? swing * ampDown : swing * ampUp;
 
-      if (state.aim.down && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
-        // power grows only after the finger/cursor settles: aiming does not eat the charge
+      if (state.aim.down && !state.aim.sling && state.clearT < 0 && state.t - state.lastAimMove > 0.12) {
+        // power grows only after the cursor settles: aiming does not eat the charge.
+        // The touch slingshot needs none of this: its power is the length of the pull.
         state.aim.power = Math.min(1, state.aim.power + fdt / 0.75);
       }
       if (state.anim) {

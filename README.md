@@ -4,7 +4,8 @@ A pixel basketball arcade cabinet in the spirit of 80s consoles and coin-ops: CR
 
 ## How to play
 
-- Aim with mouse or finger; hold to charge the POWER bar, release to shoot
+- Desktop: aim with the mouse, hold to charge the POWER bar, release to shoot
+- Phone/tablet: swipe from the ball. The direction of the swipe is the direction of the shot, how far you swipe is the power — no need to hold still, and a plain tap does not throw
 - Shot hints (the predicted arc and the green perfect-power zone) can be switched off with the eye button or H — then you judge direction and charge yourself
 - Miss = −1 life; out of lives → CONTINUE (score is kept)
 - **ENDLESS MODE**: switch it on with the ENDLESS button under the screen or with E — misses never take a life and the game never ends, the hoop keeps getting faster and further away, so it turns into a score chase
